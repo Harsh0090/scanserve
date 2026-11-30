@@ -1,28 +1,46 @@
+import 'dart:async';
 import 'dart:developer';
 import 'dart:typed_data';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../utils/apiClient.dart';
+import 'auto_kot_print_service.dart';
+import 'bluetooth_printer_service.dart';
+import 'kds_notification_filter.dart';
+import 'kot_print_service.dart';
 import 'order_alarm_service.dart';
+import 'print_dedupe.dart';
 
 /// Top-level background message handler.
+///
+/// Android only hands this isolate a chance to run at all when the FCM
+/// message is DATA-ONLY (see `sendPush.js` on the backend). A message that
+/// also carries a top-level `notification` payload is intercepted by the OS,
+/// which shows its own bare system notification and skips this handler
+/// entirely once the app is backgrounded/terminated — that silent skip is
+/// what used to make notifications and auto-KOT "stop working after a
+/// while". Keep the backend data-only and this stays reliable.
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  await Firebase.initializeApp();
-  log("FCM: Handling background message: ${message.messageId}");
-  log("FCM: Background Data: ${message.data}");
+  try {
+    await Firebase.initializeApp();
+    log("FCM: Handling background message: ${message.messageId}");
+    log("FCM: Background Data: ${message.data}");
 
-  // Support both 'type' and 'status' fields, and trim whitespace
-  String type = (message.data['type'] ?? message.data['status'] ?? '')
-      .toString()
-      .trim()
-      .toUpperCase();
-
-  log("FCM: Forcing internal notification for type: $type");
-  // Initialize the foreground-task service options in this background isolate.
-  OrderAlarmService.init();
-  await FirebaseMessagingService().showNotificationInternal(message);
+    // Initialize the foreground-task service options in this background isolate.
+    OrderAlarmService.init();
+    await FirebaseMessagingService().showNotificationInternal(message);
+  } catch (e, stack) {
+    // Never let the isolate die silently — fall back to a bare local
+    // notification so the user at least sees *something* arrived, instead
+    // of the push disappearing with no visible trace.
+    log("❌ FCM: Background handler failed: $e");
+    log("❌ FCM: Stacktrace: $stack");
+    try {
+      await FirebaseMessagingService()._showFallbackNotification(message);
+    } catch (_) {}
+  }
 }
 
 class FirebaseMessagingService {
@@ -196,6 +214,14 @@ class FirebaseMessagingService {
     log("🎁 FCM: Received Data Payload: $data");
     log("🎁 FCM: Notification Body: ${notification?.body}");
 
+    // The backend now sends data-only (see sendPush.js), with title/body
+    // carried as plain strings in `data` instead of the top-level
+    // `notification` field — prefer those, but still fall back to
+    // `notification` in case an older server build or a stray console test
+    // message includes one.
+    final String? pushTitle = (data['title'] as String?) ?? notification?.title;
+    final String? pushBody = (data['body'] as String?) ?? notification?.body;
+
     // Robust type detection using both 'type' and 'status' fields
     String type = (data['type'] ?? data['status'] ?? '').toString().trim().toUpperCase();
     log("🎁 FCM: Resolved Type: $type");
@@ -206,6 +232,34 @@ class FirebaseMessagingService {
         (type == '' && data['orderId'] != null);
     bool isReady = type == 'READY';
     bool isUpdate = type == 'UPDATE';
+
+    final String orderId = (data['orderId'] ?? '').toString();
+
+    // Fetch the live order ONCE and reuse it for both the KDS ring-decision
+    // and the auto-KOT print decision below, instead of hitting the API
+    // twice for the same push.
+    Map? order;
+    if ((isOrder || isReady || isUpdate) && orderId.isNotEmpty) {
+      order = await KdsNotificationFilter.fetchLiveOrder(orderId);
+    }
+
+    // Auto-KOT: this is the ONLY durable print path once the app is
+    // backgrounded/terminated. The dashboard's live socket
+    // (AutoKotPrintManager) only works while the app is open — Android
+    // tears its connection down shortly after backgrounding, which is why
+    // Bluetooth KOT auto-print used to stop after "a small time". Riding
+    // this on the same push that drives notifications keeps it alive for
+    // as long as FCM delivery itself works.
+    if ((isOrder || isUpdate) && order != null) {
+      unawaited(_maybeAutoPrintKOT(order, isOrder ? 'NEW' : 'UPDATE'));
+    }
+
+    // KDS off for every (newly added) item → no notification, like the website.
+    if ((isOrder || isReady || isUpdate) &&
+        !KdsNotificationFilter.shouldNotify(order, isOrder ? 'NEW' : type)) {
+      log('🔕 FCM: Skipping notification — no KDS items (orderId=$orderId)');
+      return;
+    }
 
     String channelId = 'default_notification_channel';
     String soundResource = '';
@@ -306,9 +360,9 @@ class FirebaseMessagingService {
 
       await OrderAlarmService.startAlarm(
         orderId: data['orderId'] ?? '',
-        title: notification?.title ??
+        title: pushTitle ??
             (isOrder ? 'New Order Received!' : 'Order Update'),
-        body: notification?.body ??
+        body: pushBody ??
             (isOrder ? 'Tap Accept or Decline to respond.' : ''),
         type: resolvedType,
       );
@@ -324,13 +378,110 @@ class FirebaseMessagingService {
 
       await _localNotifications.show(
         id: notificationId,
-        title: notification?.title ?? 'Notification',
-        body: notification?.body ?? '',
+        title: pushTitle ?? 'Notification',
+        body: pushBody ?? '',
         notificationDetails: platformDetails,
         payload: data['orderId'] ?? '',
       );
       log('✅ FCM: Notification displayed with ID: $notificationId');
     }
+  }
+
+  /// Decides whether to silently print a Bluetooth KOT for this push,
+  /// mirroring the website/live-socket rules in [AutoKotPrintManager] —
+  /// but fed from the push payload instead of a socket, so it keeps working
+  /// after Android has torn down the dashboard's socket connection.
+  ///
+  /// Dedupes against [AutoKotPrintManager]'s live-socket path via
+  /// [KotPrintDedupe] so a ticket is never printed twice just because the
+  /// app happened to be in the foreground (socket connected) when the push
+  /// also arrived.
+  Future<void> _maybeAutoPrintKOT(Map order, String type) async {
+    try {
+      final orderId = order['_id']?.toString() ?? '';
+      if (orderId.isEmpty) return;
+
+      final status = order['status'];
+      if (status == 'SERVED' || status == 'CANCELLED') return;
+      if (type == 'UPDATE' && order['silent'] == true) return;
+
+      final List items;
+      if (type == 'UPDATE') {
+        final newItems = order['newItems'];
+        items = newItems is List
+            ? newItems
+            : KdsNotificationFilter.latestBatch(
+                order['items'] is List ? order['items'] as List : const [],
+              );
+      } else {
+        items = order['items'] is List ? order['items'] as List : const [];
+      }
+      if (items.isEmpty || !KdsNotificationFilter.hasKitchenItems(items)) return;
+
+      // User's printer settings aren't in the push payload — fetch them the
+      // same way the rest of the app does.
+      Map userData = const {};
+      try {
+        await initCookies();
+        final res = await apiFetch('/api/auth/me').timeout(const Duration(seconds: 5));
+        final user = res is Map ? res : null;
+        userData = (user != null && user['data'] is Map) ? user['data'] as Map : (user ?? const {});
+      } catch (e) {
+        log('🖨️ AutoKOT(push): user settings lookup failed, skipping -> $e');
+        return;
+      }
+
+      final autoOk = AutoKotPrintManager.shouldAutoPrint(order, userData);
+      final localCopy = !autoOk && AutoKotPrintManager.needsLocalCopy(order, userData);
+      if (!autoOk && !localCopy) return;
+
+      final btService = BluetoothPrinterService();
+      if (!await btService.hasConfiguredPrinter()) return;
+
+      final printKey = type == 'UPDATE'
+          ? AutoKotPrintManager.addOnPrintKey(orderId, items.length, order['updatedAt'])
+          : AutoKotPrintManager.newOrderPrintKey(orderId);
+      if (!await KotPrintDedupe.claim(printKey, const Duration(seconds: 25))) {
+        log('🖨️ AutoKOT(push): $orderId already claimed elsewhere, skipping.');
+        return;
+      }
+
+      final tableNumber = (order['tableNumber'] ?? order['tableName'])?.toString();
+      final customerName = order['customerName']?.toString();
+
+      await KotPrintService().printKOT(
+        orderId: orderId,
+        items: items,
+        isAddOn: type == 'UPDATE',
+        tableNumber: tableNumber,
+        customerName: customerName,
+        bluetoothOnly: localCopy,
+      );
+      log('🖨️ AutoKOT(push): printed KOT for $orderId (type=$type, bluetoothOnly=$localCopy)');
+    } catch (e) {
+      log('🖨️ AutoKOT(push): error -> $e');
+    }
+  }
+
+  /// Last-resort notification shown when the main handling path throws
+  /// before it could build a proper one — see the catch block around
+  /// [_firebaseMessagingBackgroundHandler].
+  Future<void> _showFallbackNotification(RemoteMessage message) async {
+    final data = message.data;
+    const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+      'default_notification_channel',
+      'Default Notifications',
+      channelDescription: 'This channel is used for all general notifications.',
+      importance: Importance.max,
+      priority: Priority.high,
+    );
+    await _localNotifications.show(
+      id: DateTime.now().millisecondsSinceEpoch % 100000,
+      title: (data['title'] as String?) ?? message.notification?.title ?? 'New Order',
+      body: (data['body'] as String?) ?? message.notification?.body ?? 'Open the app for details.',
+      notificationDetails: const NotificationDetails(android: androidDetails),
+      payload: data['orderId'] ?? '',
+    );
   }
 
   /// Registers the FCM token with the backend.

@@ -6,6 +6,7 @@ import '../app/context/AuthContext.dart';
 import '../utils/apiConfig.dart';
 import 'bluetooth_printer_service.dart';
 import 'kot_print_service.dart';
+import 'print_dedupe.dart';
 
 /// Signature of the function that actually dispatches a KOT
 /// (matches [KotPrintService.printKOT]).
@@ -71,8 +72,40 @@ class AutoKotPrintManager {
   /// add-on items for an existing order on this device.
   static String addOnLocalKey(String orderId) => 'addon:$orderId';
 
-  // Deduplication tracker: prevents duplicate print triggers (25s window)
-  final Set<String> _printKeys = {};
+  /// Dedupe key for a NEW order print. Shared with the FCM background/
+  /// terminated print path (see [FirebaseMessagingService]) via
+  /// [KotPrintDedupe] so the same ticket is never printed twice just
+  /// because both the live socket and a push happened to fire for it.
+  static String newOrderPrintKey(String orderId) => '$orderId-new';
+
+  /// Dedupe key for an add-on (order_modified) print. Must be derived from
+  /// the SAME order fields on both the socket path and the FCM path so the
+  /// two converge on an identical key for the same event.
+  ///
+  /// The item count deliberately does NOT take part whenever the server gave
+  /// us a modification timestamp: the socket payload carries `newItems`
+  /// already filtered to kitchen items, while the FCM path re-derives them
+  /// from the full order document (which has no `newItems` field) and so
+  /// legitimately counts the KDS-off lines too. Keying on the count made the
+  /// two paths disagree — e.g. a "1 KDS-on + 1 KDS-off" add-on produced
+  /// `-addon-1-…` on the socket and `-addon-2-…` over FCM — so neither claim
+  /// saw the other and the ticket printed twice. `updatedAt` changes on every
+  /// save, so it identifies the modification on its own.
+  static String addOnPrintKey(String orderId, int newItemsCount, dynamic updatedAt) {
+    final stamp = _normalizedStamp(updatedAt);
+    if (stamp != null) return '$orderId-addon-$stamp';
+    return '$orderId-addon-$newItemsCount';
+  }
+
+  /// Both paths must reduce `updatedAt` to the same scalar: the socket sends
+  /// it straight from the emit payload while the FCM path reads it back from
+  /// the REST API, and the two can stringify the same instant differently.
+  static int? _normalizedStamp(dynamic updatedAt) {
+    if (updatedAt == null) return null;
+    if (updatedAt is int) return updatedAt;
+    return DateTime.tryParse(updatedAt.toString())?.millisecondsSinceEpoch;
+  }
+
   // Orders this engine auto-printed as NEW — the Orders page checks this on
   // "Accept" so the same order is not printed a second time.
   final Map<String, DateTime> _autoPrintedOrders = {};
@@ -130,12 +163,7 @@ class AutoKotPrintManager {
   /// True if this engine already auto-printed [orderId] as a new order.
   bool wasAutoPrinted(String orderId) => _autoPrintedOrders.containsKey(orderId);
 
-  bool _claim(String printKey) {
-    if (_printKeys.contains(printKey)) return false;
-    _printKeys.add(printKey);
-    Timer(dedupeWindow, () => _printKeys.remove(printKey));
-    return true;
-  }
+  Future<bool> _claim(String printKey) => KotPrintDedupe.claim(printKey, dedupeWindow);
 
   void _prune() {
     final cutoff = DateTime.now().subtract(const Duration(hours: 12));
@@ -146,7 +174,7 @@ class AutoKotPrintManager {
   // ─────────────────────────────────────────────────────────────────────────
   // NEW ORDER HANDLER
   // ─────────────────────────────────────────────────────────────────────────
-  void handleNewOrder(dynamic data) {
+  Future<void> handleNewOrder(dynamic data) async {
     final order = _unwrap(data);
     if (order == null) return;
     final orderId = order['_id']?.toString() ?? '';
@@ -166,7 +194,7 @@ class AutoKotPrintManager {
     final autoOk = shouldAutoPrint(order, userData);
     final localCopy = !autoOk && needsLocalCopy(order, userData);
     if (!autoOk && !localCopy) return;
-    if (!_claim('$orderId-new')) return;
+    if (!await _claim(newOrderPrintKey(orderId))) return;
 
     Future.delayed(localPrintGrace, () async {
       if (isLocallyPrinted(orderId)) {
@@ -186,7 +214,7 @@ class AutoKotPrintManager {
   // ─────────────────────────────────────────────────────────────────────────
   // ADD-ON ITEMS (order_modified) HANDLER
   // ─────────────────────────────────────────────────────────────────────────
-  void handleOrderModified(dynamic data) {
+  Future<void> handleOrderModified(dynamic data) async {
     final order = _unwrap(data);
     if (order == null || order['silent'] == true) return;
     final orderId = order['_id']?.toString() ?? '';
@@ -199,9 +227,8 @@ class AutoKotPrintManager {
     final autoOk = shouldAutoPrint(order, userData);
     final localCopy = !autoOk && needsLocalCopy(order, userData);
     if (!autoOk && !localCopy) return;
-    final printKey =
-        '$orderId-addon-${newItems.length}-${order['updatedAt'] ?? DateTime.now().millisecondsSinceEpoch}';
-    if (!_claim(printKey)) return;
+    final printKey = addOnPrintKey(orderId, newItems.length, order['updatedAt']);
+    if (!await _claim(printKey)) return;
 
     final meta = _orderMeta[orderId];
     final tableNumber =

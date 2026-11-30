@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ScanServe/src/services/auto_kot_print_service.dart';
 
 class PrintCall {
@@ -23,7 +24,15 @@ void main() {
 
   const grace = Duration(milliseconds: 20);
 
+  // KotPrintDedupe persists its claims in SharedPreferences so the socket and
+  // FCM isolates can see each other's. Without a mock store `getInstance()`
+  // throws, the dedupe fails open, and every "prints once" test would pass a
+  // duplicate through. A fresh empty store per test also keeps claims from
+  // leaking between tests.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     calls = [];
     user = {'restaurantId': 'r1', 'liveOrderKOT': true};
     localPrinted = {};
@@ -173,7 +182,10 @@ void main() {
       manager.handleNewOrder(order(id: 'a'));
       manager.handleNewOrder(order(id: 'b'));
       await settle();
-      expect(calls.map((c) => c.orderId), ['a', 'b']);
+      // Dedupe claims go through SharedPreferences, so two orders raced in the
+      // same tick can finish in either order — only "both printed, once each"
+      // is being asserted here.
+      expect(calls.map((c) => c.orderId), unorderedEquals(['a', 'b']));
     });
 
     test('skips order already printed locally (MenuModal) even if registered after the socket event', () async {
@@ -302,6 +314,50 @@ void main() {
       expect(AutoKotPrintManager.restaurantIdOf({'restaurant': {'_id': 'c'}}), 'c');
       expect(AutoKotPrintManager.restaurantIdOf({'restaurant': 'd'}), 'd');
       expect(AutoKotPrintManager.restaurantIdOf({'name': 'x'}), isNull);
+    });
+  });
+
+  group('add-on dedupe key convergence', () {
+    // The socket payload's `newItems` is already filtered to kitchen items,
+    // while the FCM path re-derives them from the full order and also counts
+    // the KDS-off lines. Both must still claim the same key or the ticket
+    // prints twice.
+    test('same event keys identically despite differing item counts', () {
+      final socketKey = AutoKotPrintManager.addOnPrintKey(
+          'o1', 1, '2026-11-30T12:00:00.000Z'); // KDS-filtered: 1 item
+      final fcmKey = AutoKotPrintManager.addOnPrintKey(
+          'o1', 2, '2026-11-30T12:00:00.000Z'); // unfiltered: 2 items
+      expect(socketKey, fcmKey);
+    });
+
+    test('differently formatted timestamps for the same instant converge', () {
+      final iso = AutoKotPrintManager.addOnPrintKey('o1', 1, '2026-11-30T12:00:00.000Z');
+      final offset = AutoKotPrintManager.addOnPrintKey('o1', 1, '2026-11-30T17:30:00.000+05:30');
+      expect(iso, offset);
+    });
+
+    test('a later modification of the same order gets a different key', () {
+      final first = AutoKotPrintManager.addOnPrintKey('o1', 1, '2026-11-30T12:00:00.000Z');
+      final second = AutoKotPrintManager.addOnPrintKey('o1', 1, '2026-11-30T12:05:00.000Z');
+      expect(first, isNot(second));
+    });
+
+    test('different orders never share a key', () {
+      final a = AutoKotPrintManager.addOnPrintKey('o1', 1, '2026-11-30T12:00:00.000Z');
+      final b = AutoKotPrintManager.addOnPrintKey('o2', 1, '2026-11-30T12:00:00.000Z');
+      expect(a, isNot(b));
+    });
+
+    test('falls back to the item count when the server sent no timestamp', () {
+      expect(AutoKotPrintManager.addOnPrintKey('o1', 2, null), 'o1-addon-2');
+      expect(AutoKotPrintManager.addOnPrintKey('o1', 2, 'not-a-date'), 'o1-addon-2');
+    });
+
+    test('new-order key is stable across both paths', () {
+      expect(AutoKotPrintManager.newOrderPrintKey('o1'),
+          AutoKotPrintManager.newOrderPrintKey('o1'));
+      expect(AutoKotPrintManager.newOrderPrintKey('o1'),
+          isNot(AutoKotPrintManager.newOrderPrintKey('o2')));
     });
   });
 }

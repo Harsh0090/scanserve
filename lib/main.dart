@@ -10,6 +10,7 @@ import 'package:ScanServe/src/utils/apiClient.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 
@@ -70,5 +71,24 @@ void main() async {
     );
   }
 
+  // Ask (once) to be exempted from Doze/App Standby battery optimization.
+  // Without this, many OEM battery managers (Xiaomi, Oppo, Vivo, Samsung…)
+  // kill the FCM listener and the alarm/print foreground service a few
+  // minutes after the screen turns off — the other half of why background
+  // notifications and auto-KOT used to stop working after a short while.
+  // Fire-and-forget: don't block startup on the permission dialog.
+  _requestBatteryOptimizationExemption();
+
   runApp(const ProviderScope(child: WithForegroundTask(child: RootLayout())));
+}
+
+Future<void> _requestBatteryOptimizationExemption() async {
+  try {
+    final status = await Permission.ignoreBatteryOptimizations.status;
+    if (!status.isGranted) {
+      await Permission.ignoreBatteryOptimizations.request();
+    }
+  } catch (e) {
+    log("⚠️ Could not request battery optimization exemption: $e");
+  }
 }

@@ -9,6 +9,12 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Lets the app ask the user to exempt it from Doze/App Standby battery
+         optimization. Without this, many OEMs (Xiaomi, Oppo, Vivo, Samsung…)
+         kill the FCM listener and the alarm/print foreground service a few
+         minutes after the screen turns off, which is the other half of why
+         background notifications and auto-KOT "stopped after a while". -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     
     <!-- Bluetooth Permissions for Direct Thermal Receipt Printing -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

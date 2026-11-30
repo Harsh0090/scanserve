@@ -65,26 +65,34 @@ class KdsNotificationFilter {
     return hasKitchenItems(items);
   }
 
-  /// Fetches the order and applies [shouldNotify]. Safe to call from the FCM
-  /// background isolate.
-  static Future<bool> shouldNotifyForPush(String orderId, String type) async {
-    if (orderId.isEmpty) return true;
+  /// Fetches the live order by id. Safe to call from the FCM background
+  /// isolate — `initCookies()` points `apiFetch` at the same disk-persisted
+  /// session cookie jar the main isolate uses. Returns null (not an
+  /// exception) on any lookup failure so callers can fail open.
+  static Future<Map?> fetchLiveOrder(String orderId) async {
+    if (orderId.isEmpty) return null;
     try {
       await initCookies();
       final res = await apiFetch('/api/admin/orders/live')
           .timeout(const Duration(seconds: 5));
       final orders = res is Map ? res['orders'] : null;
-      if (orders is! List) return true;
-      final order = orders.cast<dynamic>().firstWhere(
+      if (orders is! List) return null;
+      return orders.cast<dynamic>().firstWhere(
             (o) => o is Map && o['_id']?.toString() == orderId,
             orElse: () => null,
-          );
-      final ring = shouldNotify(order as Map?, type);
-      log('KDS filter: order=$orderId type=$type found=${order != null} ring=$ring');
-      return ring;
+          ) as Map?;
     } catch (e) {
-      log('KDS filter: lookup failed, ringing anyway -> $e');
-      return true;
+      log('KDS filter: order lookup failed -> $e');
+      return null;
     }
+  }
+
+  /// Fetches the order and applies [shouldNotify]. Safe to call from the FCM
+  /// background isolate.
+  static Future<bool> shouldNotifyForPush(String orderId, String type) async {
+    final order = await fetchLiveOrder(orderId);
+    final ring = shouldNotify(order, type);
+    log('KDS filter: order=$orderId type=$type found=${order != null} ring=$ring');
+    return ring;
   }
 }
