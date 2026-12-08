@@ -5,7 +5,7 @@
   "packages": [
     {
       "name": "ScanServe",
-      "version": "1.0.0+1",
+      "version": "1.0.2+2",
       "dependencies": [
         "audioplayers",
         "cookie_jar",
