@@ -13,10 +13,16 @@ import '../../../utils/apiConfig.dart';
 import '../../context/AuthContext.dart';
 import '../../components/menu_modal_route.dart';
 import '../../components/customer_details.dart';
+import '../../components/edit_log_box.dart';
+import '../../components/edit_served_order_modal.dart';
+import '../../components/dyno_settings_card.dart';
 import '../../../services/kot_print_service.dart';
-import '../../../services/auto_kot_print_service.dart';
 import '../../../utils/served_ticks.dart';
 import '../../../utils/pay_later_bill.dart';
+import '../../../services/auto_kot_print_service.dart';
+import '../../../utils/responsive.dart';
+import '../../../utils/order_edit_auth.dart';
+import '../../../services/live_socket.dart';
 
 class OrdersPage extends ConsumerStatefulWidget {
   const OrdersPage({super.key});
@@ -27,6 +33,48 @@ class OrdersPage extends ConsumerStatefulWidget {
 
 class _OrdersPageState extends ConsumerState<OrdersPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  // OWNER REQUEST 2026-12-05 (website orders page): only owner / superadmin /
+  // "Full financial access" managers can delete orders or change quantities.
+  bool get _canDeleteOrders => canDeleteOrders(ref.read(authProvider).user);
+  bool get _canEditQty => canEditOrderQty(ref.read(authProvider).user);
+
+  // Website: ✏️ on served & paid orders — owner / Full manager, PAID, not SPLIT.
+  bool _canEditServed(Map order) =>
+      _canEditQty &&
+      '${order['paymentStatus']}' == 'PAID' &&
+      '${order['paymentMethod']}' != 'SPLIT';
+
+  Widget _editServedButton(Map order, double fontSize) => Tooltip(
+        message: 'Edit order (quantity / payment mode)',
+        child: InkWell(
+          onTap: () => _openEditServed(order),
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(color: const Color(0xFFFDE68A)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text('✏️', style: TextStyle(fontSize: fontSize, height: 1)),
+          ),
+        ),
+      );
+
+  Future<void> _openEditServed(Map order) async {
+    final updated = await showEditServedOrderModal(context, order);
+    if (!mounted || updated == null || updated['_id'] == null) return;
+    final id = updated['_id'].toString();
+    List<dynamic> merge(List<dynamic> list) => [
+          for (final o in list)
+            (o is Map && o['_id']?.toString() == id) ? {...o, ...updated} : o,
+        ];
+    setState(() {
+      _servedOrders = merge(_servedOrders);
+      _orders = merge(_orders);
+    });
+  }
   List<dynamic> _orders = [];
   List<dynamic> _servedOrders = [];
   List<dynamic> _payLaterOrders = [];
@@ -235,6 +283,8 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
   final Set<String> _shownPromptKeys = {};
 
   IO.Socket? _socket;
+  SocketKeepAlive? _keepAlive;
+  StreamSubscription<LiveEvent>? _refetchSub;
 
   @override
   void initState() {
@@ -249,6 +299,8 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
 
   @override
   void dispose() {
+    _refetchSub?.cancel();
+    _keepAlive?.dispose();
     _socket?.disconnect();
     _socket?.dispose();
     for (var ctrl in _partialAmounts.values) {
@@ -290,11 +342,13 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
   }
 
   void _setupSocket(String restaurantId) {
-    _socket = IO.io(ApiConfig.baseUrl, <String, dynamic>{
-      'transports': ['websocket'],
-      'autoConnect': true,
-      'path': '/socket.io',
-      'auth': {'restaurantId': restaurantId},
+    _socket = IO.io(ApiConfig.baseUrl, liveSocketOptions(restaurantId));
+
+    // LIVE ORDERS FIX (website socketfix 2026-12-08): stay in the restaurant
+    // room, and reload orders after a reconnect / re-join / app resume.
+    _keepAlive = SocketKeepAlive(_socket!, label: 'orders');
+    _refetchSub ??= LiveEvents.on({LiveEvents.ordersRefetch}).listen((_) {
+      if (mounted) _fetchOrders();
     });
 
     _socket?.onConnect((_) {
@@ -1370,56 +1424,198 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
     return list.take(4).toList();
   }
 
-  Widget _buildPaymentButton({
-    required IconData icon,
+  /// Compact order-card button matching the website
+  /// (rounded-lg, border, text-[8px] font-black uppercase).
+  Widget _webCardButton({
     required String label,
-    required VoidCallback onPressed,
-    bool isSplit = false,
-    bool isLoading = false,
+    required Color bg,
+    required Color border,
+    required Color fg,
+    required VoidCallback? onPressed,
+    double vertical = 8,
+    double letterSpacing = 0.4,
+    IconData? icon,
   }) {
-    final bgColor = isSplit ? Colors.purple.shade50 : Colors.grey.shade50;
-    final fgColor = isSplit ? Colors.purple.shade700 : Colors.grey.shade700;
-    final borderColor = isSplit ? Colors.purple.shade200 : Colors.grey.shade200;
-
+    final text = Text(
+      label,
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 8,
+        fontWeight: FontWeight.w900,
+        color: fg,
+        letterSpacing: letterSpacing,
+      ),
+    );
     return Expanded(
-      child: OutlinedButton(
-        onPressed: isLoading ? null : onPressed,
-        style: OutlinedButton.styleFrom(
-          backgroundColor: bgColor,
-          foregroundColor: fgColor,
-          side: BorderSide(color: borderColor, width: 1.r),
-          padding: EdgeInsets.symmetric(vertical: 14.h),
+      child: Opacity(
+        opacity: onPressed == null ? 0.6 : 1,
+        child: Material(
+          color: bg,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12.r),
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: border),
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: vertical),
+              child: icon == null
+                  ? text
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon, size: 9, color: fg),
+                        const SizedBox(width: 4),
+                        Flexible(child: text),
+                      ],
+                    ),
+            ),
           ),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (isLoading)
-              SizedBox(
-                width: 12.r,
-                height: 12.r,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.r,
-                  valueColor: AlwaysStoppedAnimation<Color>(fgColor),
-                ),
-              )
-            else ...[
-              Icon(icon, size: 14.sp),
-              SizedBox(width: 4.w),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 9.sp,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.5.w,
-                ),
-              ),
-            ]
-          ],
-        ),
       ),
+    );
+  }
+
+  /// Website pickup card footer: Payable, then the method buttons with
+  /// Split / Pay Later / Discount, or — once a method is picked —
+  /// "Paid via X" with Checkout (and Print Bill when auto-print is on).
+  Widget _buildPickupPayment(dynamic order) {
+    final orderId = order['_id'].toString();
+    final bill = _pickupBill(order);
+    final hasDiscount = bill.discountAmount > 0;
+    final method = _pickupMethods[orderId];
+    final bool anyPaying = _paymentUpdating != null;
+    final bool paying = _paymentUpdating?.startsWith(orderId) ?? false;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildPayableRow(bill),
+        const SizedBox(height: 6),
+        if (method == null) ...[
+          const Text(
+            'COLLECT PAYMENT',
+            style: TextStyle(
+              fontSize: 8,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFFFB923C),
+              letterSpacing: 0.8,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              for (final m in const ['CASH', 'UPI', 'CARD']) ...[
+                if (m != 'CASH') const SizedBox(width: 4),
+                _webCardButton(
+                  label: m,
+                  bg: const Color(0xFFF1F5F9),
+                  border: const Color(0xFFF1F5F9),
+                  fg: const Color(0xFF0F172A),
+                  vertical: 6,
+                  onPressed: anyPaying ? null : () => _setPickupMethod(orderId, m),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              _webCardButton(
+                label: '✂ SPLIT',
+                bg: const Color(0xFFF5F3FF),
+                border: const Color(0xFFDDD6FE),
+                fg: const Color(0xFF7C3AED),
+                vertical: 6,
+                onPressed: () => setState(() => _splitTarget = order),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              _webCardButton(
+                label: _payLaterUpdating == order['_id'] ? '...' : 'PAY LATER',
+                bg: const Color(0xFFFFFBEB),
+                border: const Color(0xFFFDE68A),
+                fg: const Color(0xFFD97706),
+                vertical: 6,
+                letterSpacing: 0.8,
+                onPressed: _payLaterUpdating == order['_id'] ? null : () => _initiatePayLater(order),
+              ),
+              const SizedBox(width: 4),
+              _webCardButton(
+                label: hasDiscount ? 'DISCOUNT · −₹${inr(bill.discountAmount)}' : 'DISCOUNT',
+                bg: hasDiscount ? const Color(0xFFF97316) : const Color(0xFFFFF7ED),
+                border: hasDiscount ? const Color(0xFFF97316) : const Color(0xFFFED7AA),
+                fg: hasDiscount ? Colors.white : const Color(0xFFEA580C),
+                vertical: 6,
+                letterSpacing: 0.8,
+                onPressed: () => _openDiscount(order),
+              ),
+            ],
+          ),
+        ] else
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFD1FAE5)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Tap to pick another method
+                InkWell(
+                  onTap: anyPaying ? null : () => _setPickupMethod(orderId, null),
+                  child: Text(
+                    '✓ PAID VIA $method',
+                    style: const TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF059669),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    _webCardButton(
+                      label: paying ? '...' : 'CHECKOUT',
+                      bg: const Color(0xFF10B981),
+                      border: const Color(0xFF10B981),
+                      fg: Colors.white,
+                      vertical: 6,
+                      letterSpacing: 0.8,
+                      onPressed: anyPaying || bill.error != null
+                          ? null
+                          : () => _collectWithDiscount(order, method, printBill: false),
+                    ),
+                    if (_userField('autoPrintBill') == true) ...[
+                      const SizedBox(width: 4),
+                      _webCardButton(
+                        label: paying ? '...' : 'PRINT BILL',
+                        icon: LucideIcons.printer,
+                        bg: const Color(0xFFFF5C00),
+                        border: const Color(0xFFFF5C00),
+                        fg: Colors.white,
+                        vertical: 6,
+                        letterSpacing: 0.8,
+                        onPressed: anyPaying || bill.error != null
+                            ? null
+                            : () => _collectWithDiscount(order, method, printBill: true),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -1428,17 +1624,17 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
 
   /// Website pickup "Payable" row (px-2 py-1.5 bg-slate-50 rounded-lg):
   /// the bill after GST and this device's discount.
-  Widget _buildPayableRow(PickupBill bill) {
+  Widget _buildPayableRow(PickupBill bill, {bool large = false}) {
     final label = bill.discountAmount > 0
         ? 'PAYABLE (−₹${inr(bill.discountAmount)})'
         : bill.gstRate > 0
             ? 'PAYABLE (GST ${inr(bill.gstRate)}%)'
             : 'PAYABLE';
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+      padding: EdgeInsets.symmetric(horizontal: large ? 10.w : 8, vertical: large ? 8.h : 6),
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(10.r),
+        borderRadius: BorderRadius.circular(large ? 10.r : 8),
       ),
       child: Row(
         children: [
@@ -1448,7 +1644,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 9.sp,
+                fontSize: large ? 9.sp : 8,
                 fontWeight: FontWeight.w900,
                 color: const Color(0xFF94A3B8),
               ),
@@ -1457,7 +1653,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
           Text(
             '₹${inr(bill.finalAmount)}',
             style: TextStyle(
-              fontSize: 15.sp,
+              fontSize: large ? 15.sp : 14,
               fontWeight: FontWeight.w900,
               color: const Color(0xFF059669),
             ),
@@ -1467,7 +1663,8 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
     );
   }
 
-  /// Website Discount button: orange outline, filled once a discount is set.
+  /// Website Discount button on the food-truck card: orange outline, filled
+  /// once a discount is set.
   Widget _buildDiscountButton(dynamic order, PickupBill bill) {
     final active = bill.discountAmount > 0;
     return SizedBox(
@@ -1491,190 +1688,6 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
           ),
         ),
       ),
-    );
-  }
-
-  /// Website pickup card footer: Payable, then the method buttons with
-  /// Split / Pay Later / Discount, or — once a method is picked —
-  /// "Paid via X" with Checkout (and Print Bill when auto-print is on).
-  Widget _buildPickupPayment(dynamic order) {
-    final orderId = order['_id'].toString();
-    final bill = _pickupBill(order);
-    final method = _pickupMethods[orderId];
-    final bool anyPaying = _paymentUpdating != null;
-    final bool paying = _paymentUpdating?.startsWith(orderId) ?? false;
-    final bool canCheckout = !anyPaying && bill.error == null;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildPayableRow(bill),
-        SizedBox(height: 8.h),
-        if (method == null) ...[
-          Text(
-            'COLLECT PAYMENT',
-            style: TextStyle(
-              fontSize: 8.sp,
-              fontWeight: FontWeight.w900,
-              color: const Color(0xFFF97316),
-              letterSpacing: 1.w,
-            ),
-          ),
-          SizedBox(height: 6.h),
-          Row(
-            children: [
-              _buildPaymentButton(
-                icon: Icons.payments_outlined,
-                label: 'CASH',
-                onPressed: () {
-                  if (!anyPaying) _setPickupMethod(orderId, 'CASH');
-                },
-              ),
-              SizedBox(width: 6.w),
-              _buildPaymentButton(
-                icon: Icons.qr_code_scanner,
-                label: 'UPI',
-                onPressed: () {
-                  if (!anyPaying) _setPickupMethod(orderId, 'UPI');
-                },
-              ),
-              SizedBox(width: 6.w),
-              _buildPaymentButton(
-                icon: Icons.credit_card,
-                label: 'CARD',
-                onPressed: () {
-                  if (!anyPaying) _setPickupMethod(orderId, 'CARD');
-                },
-              ),
-            ],
-          ),
-          SizedBox(height: 6.h),
-          OutlinedButton(
-            onPressed: () => setState(() => _splitTarget = order),
-            style: OutlinedButton.styleFrom(
-              backgroundColor: const Color(0xFFFAF5FF),
-              foregroundColor: const Color(0xFF9333EA),
-              side: const BorderSide(color: Color(0xFFE9D5FF)),
-              padding: EdgeInsets.symmetric(vertical: 10.h),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10.r),
-              ),
-            ),
-            child: Text(
-              '✂  SPLIT',
-              style: TextStyle(
-                fontSize: 9.sp,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-          ),
-          SizedBox(height: 6.h),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _payLaterUpdating == order['_id'] ? null : () => _initiatePayLater(order),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: const Color(0xFFFFFBEB),
-                    foregroundColor: const Color(0xFFD97706),
-                    side: const BorderSide(color: Color(0xFFFDE68A)),
-                    padding: EdgeInsets.symmetric(vertical: 10.h),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10.r),
-                    ),
-                  ),
-                  child: Text(
-                    _payLaterUpdating == order['_id'] ? '...' : 'PAY LATER',
-                    style: TextStyle(
-                      fontSize: 9.sp,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(width: 6.w),
-              Expanded(child: _buildDiscountButton(order, bill)),
-            ],
-          ),
-        ] else
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
-            decoration: BoxDecoration(
-              color: const Color(0xFFECFDF5),
-              borderRadius: BorderRadius.circular(12.r),
-              border: Border.all(color: const Color(0xFFD1FAE5)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Tap to pick another method
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: InkWell(
-                    onTap: anyPaying ? null : () => _setPickupMethod(orderId, null),
-                    child: Text(
-                      '✓ PAID VIA $method',
-                      style: TextStyle(
-                        fontSize: 9.sp,
-                        fontWeight: FontWeight.w900,
-                        color: const Color(0xFF059669),
-                      ),
-                    ),
-                  ),
-                ),
-                SizedBox(height: 8.h),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: canCheckout
-                            ? () => _collectWithDiscount(order, method, printBill: false)
-                            : null,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF10B981),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: EdgeInsets.symmetric(vertical: 10.h),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10.r),
-                          ),
-                        ),
-                        child: Text(
-                          paying ? '...' : 'CHECKOUT',
-                          style: TextStyle(fontSize: 9.sp, fontWeight: FontWeight.w900),
-                        ),
-                      ),
-                    ),
-                    if (_userField('autoPrintBill') == true) ...[
-                      SizedBox(width: 6.w),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: canCheckout
-                              ? () => _collectWithDiscount(order, method, printBill: true)
-                              : null,
-                          icon: Icon(LucideIcons.printer, size: 12.sp),
-                          label: Text(
-                            paying ? '...' : 'PRINT BILL',
-                            style: TextStyle(fontSize: 9.sp, fontWeight: FontWeight.w900),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFFFF5C00),
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            padding: EdgeInsets.symmetric(vertical: 10.h),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10.r),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-      ],
     );
   }
 
@@ -1746,24 +1759,24 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
     }
 
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(12.r),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(LucideIcons.checkCircle2, size: 10.sp, color: text),
-          SizedBox(width: 4.w),
+          Icon(LucideIcons.checkCircle2, size: 8, color: text),
+          SizedBox(width: 4),
           Text(
             label,
             style: TextStyle(
-              fontSize: 8.5.sp,
+              fontSize: 8,
               fontWeight: FontWeight.w900,
               color: text,
-              letterSpacing: 0.5.w,
+              letterSpacing: 0.5,
             ),
           ),
         ],
@@ -1806,15 +1819,25 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
           const SnackBar(content: Text('Item removed')),
         );
       } else {
-        final res = await apiFetch(
-          '/api/orders/$orderId/update-item',
-          method: 'PATCH',
-          data: {
-            'lineId': item['_id'],
-            'quantity': _qtyOf(item) - r.qty,
-            'skipAutoPrint': true,
-          },
-        );
+        // quantity change: owner / Full manager must type their own password
+        final editPassword = await getEditPassword(context);
+        if (editPassword == null) return; // cancelled
+        dynamic res;
+        try {
+          res = await apiFetch(
+            '/api/orders/$orderId/update-item',
+            method: 'PATCH',
+            data: {
+              'lineId': item['_id'],
+              'quantity': _qtyOf(item) - r.qty,
+              'skipAutoPrint': true,
+              'editPassword': editPassword,
+            },
+          );
+        } catch (editErr) {
+          if (isEditPasswordError(editErr)) forgetEditPassword();
+          rethrow;
+        }
         if (!mounted) return;
         _applyOrderUpdate(orderId, res);
         setState(() {
@@ -2035,7 +2058,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                 ),
               ),
               // ✕: single-round item → whole line; multi-round → newest round only.
-              if (canRemove && (!r.isRound || r.isLast)) ...[
+              if (canRemove && (!r.isRound || (r.isLast && _canEditQty))) ...[
                 const SizedBox(width: 4),
                 InkWell(
                   onTap: () => _removeRound(order, item, r),
@@ -2077,83 +2100,63 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
     }
 
     if (isReady && !isPayLaterOrder && _activeFilter != 'SERVED') {
+      // Website: grid-cols-3 gap-1 (CASH / UPI / CARD) + grid-cols-2 (Pay Later / Split)
+      void collect(String method) => isRestaurant
+          ? _handleCollectAndServe(order, method)
+          : _handleCollectEarly(order, method);
+      final bool anyPaying = _paymentUpdating != null;
+
       return Column(
         children: [
           Row(
             children: [
-              _buildPaymentButton(
-                icon: Icons.payments_outlined,
-                label: 'CASH',
-                onPressed: () => isRestaurant
-                    ? _handleCollectAndServe(order, 'CASH')
-                    : _handleCollectEarly(order, 'CASH'),
-                isLoading: _paymentUpdating == '${order['_id']}-CASH',
+              _webCardButton(
+                label: _paymentUpdating == '${order['_id']}-CASH' ? '...' : 'CASH',
+                bg: const Color(0xFFECFDF5),
+                border: const Color(0xFFA7F3D0),
+                fg: const Color(0xFF047857),
+                onPressed: anyPaying ? null : () => collect('CASH'),
               ),
-              SizedBox(width: 6.w),
-              _buildPaymentButton(
-                icon: Icons.qr_code_scanner,
-                label: 'UPI',
-                onPressed: () => isRestaurant
-                    ? _handleCollectAndServe(order, 'UPI')
-                    : _handleCollectEarly(order, 'UPI'),
-                isLoading: _paymentUpdating == '${order['_id']}-UPI',
+              const SizedBox(width: 4),
+              _webCardButton(
+                label: _paymentUpdating == '${order['_id']}-UPI' ? '...' : 'UPI',
+                bg: const Color(0xFFEFF6FF),
+                border: const Color(0xFFBFDBFE),
+                fg: const Color(0xFF1D4ED8),
+                onPressed: anyPaying ? null : () => collect('UPI'),
               ),
-              SizedBox(width: 6.w),
-              _buildPaymentButton(
-                icon: Icons.credit_card,
-                label: 'CARD',
-                onPressed: () => isRestaurant
-                    ? _handleCollectAndServe(order, 'CARD')
-                    : _handleCollectEarly(order, 'CARD'),
-                isLoading: _paymentUpdating == '${order['_id']}-CARD',
+              const SizedBox(width: 4),
+              _webCardButton(
+                label: _paymentUpdating == '${order['_id']}-CARD' ? '...' : 'CARD',
+                bg: const Color(0xFFFAF5FF),
+                border: const Color(0xFFE9D5FF),
+                fg: const Color(0xFF7E22CE),
+                onPressed: anyPaying ? null : () => collect('CARD'),
               ),
             ],
           ),
-          SizedBox(height: 6.h),
+          const SizedBox(height: 6),
           Row(
             children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => _initiatePayLater(order),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: const Color(0xFFFFFBEB),
-                    foregroundColor: const Color(0xFFD97706),
-                    side: const BorderSide(color: Color(0xFFFDE68A)),
-                    padding: EdgeInsets.symmetric(vertical: 10.h),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10.r),
-                    ),
-                  ),
-                  child: Text(
-                    _payLaterUpdating == order['_id'] ? '...' : 'Pay Later',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 10.sp,
-                    ),
-                  ),
-                ),
+              _webCardButton(
+                label: _payLaterUpdating == order['_id'] ? 'SAVING...' : 'PAY LATER',
+                bg: const Color(0xFFFFFBEB),
+                border: const Color(0xFFFDE68A),
+                fg: const Color(0xFFD97706),
+                vertical: 6,
+                letterSpacing: 1.6,
+                onPressed: _payLaterUpdating == order['_id']
+                    ? null
+                    : () => _initiatePayLater(order),
               ),
-              SizedBox(width: 6.w),
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => setState(() => _splitTarget = order),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: const Color(0xFFFAF5FF),
-                    foregroundColor: const Color(0xFF9333EA),
-                    side: const BorderSide(color: Color(0xFFE9D5FF)),
-                    padding: EdgeInsets.symmetric(vertical: 10.h),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10.r),
-                    ),
-                  ),
-                  child: Text(
-                    'Split',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 10.sp,
-                    ),
-                  ),
-                ),
+              const SizedBox(width: 4),
+              _webCardButton(
+                label: '✂ SPLIT',
+                bg: const Color(0xFFF5F3FF),
+                border: const Color(0xFFDDD6FE),
+                fg: const Color(0xFF7C3AED),
+                vertical: 6,
+                onPressed: () => setState(() => _splitTarget = order),
               ),
             ],
           ),
@@ -2185,9 +2188,11 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
           style: ElevatedButton.styleFrom(
             backgroundColor: buttonBg,
             foregroundColor: Colors.white,
-            padding: EdgeInsets.symmetric(vertical: 14.h),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            minimumSize: const Size(0, 28),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14.r),
+              borderRadius: BorderRadius.circular(8),
             ),
             elevation: 0,
           ),
@@ -2195,8 +2200,8 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
             _statusUpdating == order['_id'] ? '...' : buttonText,
             style: TextStyle(
               fontWeight: FontWeight.w900,
-              fontSize: 11.sp,
-              letterSpacing: 1.w,
+              fontSize: 8,
+              letterSpacing: 0.8,
             ),
           ),
         ),
@@ -2206,10 +2211,10 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
     if (isFullyServed) {
       return Container(
         width: double.infinity,
-        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: const Color(0xFFF0FDF4),
-          borderRadius: BorderRadius.circular(12.r),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: const Color(0xFFDCFCE7)),
         ),
         child: Row(
@@ -2221,17 +2226,17 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                   Text(
                     '✓ SERVED & PAID',
                     style: TextStyle(
-                      fontSize: 10.sp,
+                      fontSize: 10,
                       fontWeight: FontWeight.w900,
                       color: const Color(0xFF16A34A),
-                      letterSpacing: 1.w,
+                      letterSpacing: 1,
                     ),
                   ),
                   if (order['paymentMethod'] != null && order['paymentMethod'].toString().isNotEmpty)
                     Text(
                       'via ${order['paymentMethod']}',
                       style: TextStyle(
-                        fontSize: 8.5.sp,
+                        fontSize: 8.5,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF4ADE80),
                       ),
@@ -2239,8 +2244,12 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                 ],
               ),
             ),
+            if (_canEditServed(order)) ...[
+              _editServedButton(order, 13),
+              SizedBox(width: 8),
+            ],
             IconButton(
-              icon: Icon(LucideIcons.printer, size: 16.sp, color: const Color(0xFF16A34A)),
+              icon: Icon(LucideIcons.printer, size: 16, color: const Color(0xFF16A34A)),
               onPressed: () => _printOrderBill(order),
               tooltip: 'Reprint Bill',
               padding: EdgeInsets.zero,
@@ -2258,13 +2267,13 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
           Text(
             'COLLECT PAYMENT',
             style: TextStyle(
-              fontSize: 8.sp,
+              fontSize: 8,
               fontWeight: FontWeight.w900,
               color: const Color(0xFFD97706),
-              letterSpacing: 1.w,
+              letterSpacing: 1,
             ),
           ),
-          SizedBox(height: 6.h),
+          SizedBox(height: 6),
           Row(
             children: [
               Expanded(
@@ -2273,56 +2282,56 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.amber.shade50,
                     foregroundColor: Colors.amber.shade700,
-                    padding: EdgeInsets.symmetric(vertical: 10.h),
+                    padding: EdgeInsets.symmetric(vertical: 10),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10.r),
+                      borderRadius: BorderRadius.circular(10),
                       side: BorderSide(color: Colors.amber.shade200),
                     ),
                     elevation: 0,
                   ),
                   child: Text(
                     _paymentUpdating == '${order['_id']}-CASH' ? '...' : 'CASH',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 9.sp),
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 9),
                   ),
                 ),
               ),
-              SizedBox(width: 6.w),
+              SizedBox(width: 6),
               Expanded(
                 child: ElevatedButton(
                   onPressed: () => _clearPayLaterPayment(order, 'UPI'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.amber.shade50,
                     foregroundColor: Colors.amber.shade700,
-                    padding: EdgeInsets.symmetric(vertical: 10.h),
+                    padding: EdgeInsets.symmetric(vertical: 10),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10.r),
+                      borderRadius: BorderRadius.circular(10),
                       side: BorderSide(color: Colors.amber.shade200),
                     ),
                     elevation: 0,
                   ),
                   child: Text(
                     _paymentUpdating == '${order['_id']}-UPI' ? '...' : 'UPI',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 9.sp),
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 9),
                   ),
                 ),
               ),
-              SizedBox(width: 6.w),
+              SizedBox(width: 6),
               Expanded(
                 child: ElevatedButton(
                   onPressed: () => _clearPayLaterPayment(order, 'CARD'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.amber.shade50,
                     foregroundColor: Colors.amber.shade700,
-                    padding: EdgeInsets.symmetric(vertical: 10.h),
+                    padding: EdgeInsets.symmetric(vertical: 10),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10.r),
+                      borderRadius: BorderRadius.circular(10),
                       side: BorderSide(color: Colors.amber.shade200),
                     ),
                     elevation: 0,
                   ),
                   child: Text(
                     _paymentUpdating == '${order['_id']}-CARD' ? '...' : 'CARD',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 9.sp),
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 9),
                   ),
                 ),
               ),
@@ -2471,16 +2480,16 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20.r),
+        // Website: rounded-2xl border-slate-100 shadow-sm
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isPayLaterOrder ? Colors.amber.shade200 : const Color(0xFFE2E8F0),
-          width: 1.r,
+          color: isPayLaterOrder ? Colors.amber.shade200 : const Color(0xFFF1F5F9),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withAlpha(8),
-            blurRadius: 10.r,
-            offset: Offset(0, 4.h),
+            color: Colors.black.withAlpha(10),
+            blurRadius: 3,
+            offset: const Offset(0, 1),
           ),
         ],
       ),
@@ -2489,16 +2498,16 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 1. Top Stripe Bar (4px height)
+          // 1. Top Stripe Bar (h-1)
           Container(
-            height: 4.h,
+            height: 4,
             width: double.infinity,
             color: stripeColor,
           ),
 
-          // 2. Card Header
+          // 2. Card Header (px-3 pt-3 pb-2)
           Padding(
-            padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -2509,18 +2518,18 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                       children: [
                         _buildStatusBadge(status),
                         if (isPayLaterOrder) ...[
-                          SizedBox(width: 6.w),
+                          SizedBox(width: 6),
                           Container(
-                            padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 2.h),
+                            padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
                               color: const Color(0xFFFFFBEB),
-                              borderRadius: BorderRadius.circular(12.r),
+                              borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: const Color(0xFFFDE68A)),
                             ),
                             child: Text(
                               'PAY LATER',
                               style: TextStyle(
-                                fontSize: 8.sp,
+                                fontSize: 8,
                                 fontWeight: FontWeight.w900,
                                 color: const Color(0xFFD97706),
                               ),
@@ -2528,18 +2537,18 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                           ),
                         ],
                         if (isPickup && !isFullyServed) ...[
-                          SizedBox(width: 6.w),
+                          SizedBox(width: 6),
                           Container(
-                            padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 2.h),
+                            padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
                               color: const Color(0xFFF5F3FF),
-                              borderRadius: BorderRadius.circular(12.r),
+                              borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: const Color(0xFFDDD6FE)),
                             ),
                             child: Text(
                               'PICKUP',
                               style: TextStyle(
-                                fontSize: 8.sp,
+                                fontSize: 8,
                                 fontWeight: FontWeight.w900,
                                 color: const Color(0xFF7C3AED),
                               ),
@@ -2552,58 +2561,63 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                       children: [
                         InkWell(
                           onTap: () => setState(() => _viewDetails = order),
-                          borderRadius: BorderRadius.circular(8.r),
+                          borderRadius: BorderRadius.circular(8),
                           child: Padding(
-                            padding: EdgeInsets.all(4.r),
+                            padding: const EdgeInsets.all(4),
                             child: Icon(
                               LucideIcons.user,
-                              size: 15.sp,
-                              color: const Color(0xFF94A3B8),
+                              size: 12,
+                              color: const Color(0xFFCBD5E1),
                             ),
                           ),
                         ),
                         if (!isFullyServed && !isPayLaterOrder && _activeFilter != 'SERVED') ...[
-                          SizedBox(width: 4.w),
+                          SizedBox(width: 4),
                           InkWell(
                             onTap: () => setState(() {
                               _shiftingOrder = order;
                               _newTableValue = order['tableNumber']?.toString() ?? '';
                             }),
-                            borderRadius: BorderRadius.circular(8.r),
+                            borderRadius: BorderRadius.circular(8),
                             child: Padding(
-                              padding: EdgeInsets.all(4.r),
+                              padding: const EdgeInsets.all(4),
                               child: Icon(
                                 LucideIcons.moveRight,
-                                size: 15.sp,
-                                color: const Color(0xFF94A3B8),
+                                size: 12,
+                                color: const Color(0xFFCBD5E1),
                               ),
                             ),
                           ),
                         ],
-                        SizedBox(width: 4.w),
+                        if (_canDeleteOrders) ...[ // Operations-only managers cannot delete orders
+                        SizedBox(width: 4),
                         InkWell(
                           onTap: () => _cancelOrder(order['_id'].toString()),
-                          borderRadius: BorderRadius.circular(8.r),
+                          borderRadius: BorderRadius.circular(8),
                           child: Padding(
-                            padding: EdgeInsets.all(4.r),
+                            padding: const EdgeInsets.all(4),
                             child: Icon(
                               LucideIcons.trash2,
-                              size: 15.sp,
-                              color: const Color(0xFF94A3B8),
+                              size: 12,
+                              color: const Color(0xFFCBD5E1),
                             ),
                           ),
                         ),
+                        ],
                       ],
                     ),
                   ],
                 ),
-                SizedBox(height: 8.h),
+                SizedBox(height: 6),
+                // ZOMATO / SWIGGY (Dyno) badge + sync state with the partner app
+                if (order is Map && DynoOrderBadge.applies(order))
+                  DynoOrderBadge(order: order),
                 // Website: pickup and Pay Later cards are titled by customer name.
                 if (!isPayLaterOrder && !isPickup)
                   RichText(
                     text: TextSpan(
                       style: TextStyle(
-                        fontSize: 16.sp,
+                        fontSize: 16,
                         fontWeight: FontWeight.w900,
                         color: const Color(0xFF0F172A),
                       ),
@@ -2615,7 +2629,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                           TextSpan(
                             text: ' (${order['tableAreaLabel']})',
                             style: TextStyle(
-                              fontSize: 11.sp,
+                              fontSize: 10,
                               fontWeight: FontWeight.bold,
                               color: const Color(0xFF94A3B8),
                             ),
@@ -2627,26 +2641,26 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                   Text(
                     orTextFallback(order['customerName'], 'Guest'),
                     style: TextStyle(
-                      fontSize: 16.sp,
+                      fontSize: 16,
                       fontWeight: FontWeight.w900,
                       color: const Color(0xFF0F172A),
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                SizedBox(height: 4.h),
+                SizedBox(height: 2),
                 Row(
                   children: [
                     Icon(
                       LucideIcons.clock,
-                      size: 11.sp,
+                      size: 9,
                       color: const Color(0xFF94A3B8),
                     ),
-                    SizedBox(width: 4.w),
+                    SizedBox(width: 4),
                     Text(
                       _formatTime(order['createdAt']),
                       style: TextStyle(
-                        fontSize: 10.sp,
+                        fontSize: 9,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF94A3B8),
                       ),
@@ -2657,11 +2671,12 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
             ),
           ),
 
-          // 3. Items List
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+          // 3. Items List (website: flex-grow, fills equal-height rows)
+          Expanded(
+           child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: const BoxDecoration(
-              color: Color(0xFFF8FAFC),
+              color: Color(0x80F8FAFC),
               border: Border.symmetric(
                 horizontal: BorderSide(
                   color: Color(0xFFF1F5F9),
@@ -2684,20 +2699,22 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                         if (items is List)
                           for (int iIdx = 0; iIdx < items.length; iIdx++) ...[
                             _buildOrderItemRow(order, items[iIdx], isPayLaterOrder),
-                            if (iIdx < items.length - 1) SizedBox(height: 6.h),
+                            if (iIdx < items.length - 1) SizedBox(height: 6),
                           ],
+                        // WHO EDITED this order (saved by the server after the password check)
+                        if (order is Map) EditLogBox(editLog: order['editLog']),
                       ],
                     ),
                   ),
                 ),
                 if (!isFullyServed && !isPayLaterOrder && !isReady && _activeFilter != 'SERVED') ...[
-                  SizedBox(height: 8.h),
+                  SizedBox(height: 4),
                   CustomPaint(
                     painter: DashedRectPainter(
-                      color: const Color(0xFFCBD5E1),
-                      strokeWidth: 1.r,
-                      gap: 4.w,
-                      borderRadius: 12.r,
+                      color: const Color(0xFFE2E8F0),
+                      strokeWidth: 1,
+                      gap: 4,
+                      borderRadius: 12,
                     ),
                     child: InkWell(
                       onTap: () {
@@ -2709,27 +2726,27 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                         });
                         _openMenuModal();
                       },
-                      borderRadius: BorderRadius.circular(12.r),
+                      borderRadius: BorderRadius.circular(12),
                       child: Container(
                         width: double.infinity,
-                        padding: EdgeInsets.symmetric(vertical: 8.h),
+                        padding: const EdgeInsets.symmetric(vertical: 6),
                         alignment: Alignment.center,
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Icon(
                               LucideIcons.plus,
-                              size: 12.sp,
+                              size: 10,
                               color: const Color(0xFF94A3B8),
                             ),
-                            SizedBox(width: 4.w),
+                            SizedBox(width: 4),
                             Text(
-                              '+ ADD ITEMS',
+                              'ADD ITEMS',
                               style: TextStyle(
-                                fontSize: 9.sp,
+                                fontSize: 8,
                                 fontWeight: FontWeight.w900,
                                 color: const Color(0xFF94A3B8),
-                                letterSpacing: 1.w,
+                                letterSpacing: 1,
                               ),
                             ),
                           ],
@@ -2741,10 +2758,11 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
               ],
             ),
           ),
+          ),
 
-          // 4. Card Footer
+          // 4. Card Footer (px-3 py-3)
           Padding(
-            padding: EdgeInsets.all(14.r),
+            padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -2755,25 +2773,25 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                     final totalItems = stats.all;
                     if (done > 0 && totalItems > 0) {
                       return Padding(
-                        padding: EdgeInsets.only(bottom: 8.h),
+                        padding: EdgeInsets.only(bottom: 8),
                         child: Row(
                           children: [
                             Expanded(
                               child: ClipRRect(
-                                borderRadius: BorderRadius.circular(4.r),
+                                borderRadius: BorderRadius.circular(4),
                                 child: LinearProgressIndicator(
                                   value: done / totalItems,
-                                  minHeight: 4.h,
+                                  minHeight: 4,
                                   backgroundColor: const Color(0xFFF1F5F9),
                                   valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF10B981)),
                                 ),
                               ),
                             ),
-                            SizedBox(width: 8.w),
+                            SizedBox(width: 8),
                             Text(
                               '$done/$totalItems served',
                               style: TextStyle(
-                                fontSize: 8.5.sp,
+                                fontSize: 8.5,
                                 fontWeight: FontWeight.w900,
                                 color: const Color(0xFF10B981),
                               ),
@@ -2791,23 +2809,23 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                     Text(
                       'TOTAL',
                       style: TextStyle(
-                        fontSize: 9.sp,
+                        fontSize: 8,
                         fontWeight: FontWeight.w900,
-                        color: const Color(0xFF94A3B8),
-                        letterSpacing: 2.w,
+                        color: const Color(0xFFCBD5E1),
+                        letterSpacing: 2,
                       ),
                     ),
                     Text(
                       '₹${total.toInt()}',
                       style: TextStyle(
-                        fontSize: 20.sp,
+                        fontSize: 18,
                         fontWeight: FontWeight.w900,
                         color: const Color(0xFF0F172A),
                       ),
                     ),
                   ],
                 ),
-                SizedBox(height: 12.h),
+                SizedBox(height: 8),
                 _buildCardActionButtons(order, status, isReady, isFullyServed, isPayLaterOrder, isRestaurant),
               ],
             ),
@@ -3008,6 +3026,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                         color: const Color(0xFF94A3B8),
                                       ),
                                     ),
+                                    if (_canDeleteOrders) ...[ // Operations-only managers cannot delete orders
                                     SizedBox(width: 6.w),
                                     InkWell(
                                       onTap: () => _cancelOrder(orderId),
@@ -3021,6 +3040,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                         ),
                                       ),
                                     ),
+                                    ],
                                   ],
                                 ),
                               ],
@@ -3449,7 +3469,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
       });
     }
 
-    final isMobile = MediaQuery.of(context).size.width < 768;
+    final isMobile = !Responsive.useDesktopLayout(context);
 
     if (_activeFilter == 'LIVE') {
       _activeFilter = 'All';
@@ -3759,10 +3779,11 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                 ),
                                 SizedBox(width: 16.w),
                                 Container(
-                                  width: 250.w,
+                                  // Website: w-64 py-2.5 rounded-xl border-slate-200
+                                  width: 256,
                                   decoration: BoxDecoration(
                                     color: Colors.white,
-                                    borderRadius: BorderRadius.circular(12.r),
+                                    borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
                                       color: const Color(0xFFE2E8F0),
                                     ),
@@ -3770,20 +3791,29 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                   child: TextField(
                                     onChanged: (val) =>
                                         setState(() => _searchQuery = val),
-                                    decoration: InputDecoration(
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
                                       hintText: 'Search name or table...',
                                       hintStyle: TextStyle(
-                                        color: const Color(0xFF94A3B8),
-                                        fontSize: 13.sp,
+                                        color: Color(0xFF94A3B8),
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w500,
                                       ),
                                       prefixIcon: Icon(
                                         LucideIcons.search,
-                                        size: 18.sp,
-                                        color: const Color(0xFF94A3B8),
+                                        size: 18,
+                                        color: Color(0xFF94A3B8),
+                                      ),
+                                      prefixIconConstraints: BoxConstraints(
+                                        minWidth: 40,
                                       ),
                                       border: InputBorder.none,
                                       contentPadding: EdgeInsets.symmetric(
-                                        vertical: 14.h,
+                                        vertical: 10,
                                       ),
                                     ),
                                   ),
@@ -4178,7 +4208,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                         isMobile ? 16.0.w : 24.0.w,
                         isMobile ? 16.0.h : 24.0.h,
                       ),
-                      sliver: isMobile
+                      sliver: isMobile && isPayLaterTab
                           ? SliverList(
                               delegate: SliverChildBuilderDelegate(
                                 (context, index) {
@@ -4200,15 +4230,28 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                 childCount: currentList.length,
                               ),
                             )
-                          : SliverGrid(
-                              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 420.w,
-                                mainAxisSpacing: 24.h,
-                                crossAxisSpacing: 24.w,
-                                childAspectRatio: isPayLaterTab ? 0.50 : (isFoodTruck ? 0.76 : 0.64),
-                              ),
-                              delegate: SliverChildBuilderDelegate(
-                                (context, index) {
+                          // Cards are laid out in rows (like the website's CSS
+                          // grid): every card in a row gets the row's height.
+                          : SliverLayoutBuilder(
+                              builder: (context, sliverConstraints) {
+                                final screenW = MediaQuery.sizeOf(context).width;
+                                final double gap = isPayLaterTab ? 24 : (screenW < 768 ? 12 : 16);
+                                // Pay-later: website grid-cols-1 sm:2 lg:3.
+                                // Orders: website cards are ~190–260px wide
+                                // (grid-cols-2 … 2xl:5), so fit as many
+                                // columns of ≥190px as the space allows.
+                                final int columns = isPayLaterTab
+                                    ? (screenW < 640 ? 1 : screenW < 1024 ? 2 : 3)
+                                    : ((sliverConstraints.crossAxisExtent + gap) / (190 + gap))
+                                        .floor()
+                                        .clamp(2, 5);
+                                // Equal-height rows only for restaurant order
+                                // cards (their item section flex-grows).
+                                final bool equalHeight = !isPayLaterTab && !isFoodTruck;
+                                final rowCount =
+                                    (currentList.length / columns).ceil();
+
+                                Widget buildCard(int index) {
                                   if (isPayLaterTab) {
                                     return _buildPayLaterCustomerCard(context, groupedPayLater[index]);
                                   }
@@ -4217,9 +4260,37 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                   return isFoodTruck
                                       ? _buildFoodTruckOrderCard(context, order)
                                       : _buildOrderCard(context, order, authState);
-                                },
-                                childCount: currentList.length,
-                              ),
+                                }
+
+                                return SliverList(
+                                  delegate: SliverChildBuilderDelegate(
+                                    (context, row) {
+                                      final rowWidget = Row(
+                                        crossAxisAlignment: equalHeight
+                                            ? CrossAxisAlignment.stretch
+                                            : CrossAxisAlignment.start,
+                                        children: [
+                                          for (int col = 0; col < columns; col++) ...[
+                                            if (col > 0) SizedBox(width: gap),
+                                            Expanded(
+                                              child: row * columns + col < currentList.length
+                                                  ? buildCard(row * columns + col)
+                                                  : const SizedBox.shrink(),
+                                            ),
+                                          ],
+                                        ],
+                                      );
+                                      return Padding(
+                                        padding: EdgeInsets.only(bottom: gap),
+                                        child: equalHeight
+                                            ? IntrinsicHeight(child: rowWidget)
+                                            : rowWidget,
+                                      );
+                                    },
+                                    childCount: rowCount,
+                                  ),
+                                );
+                              },
                             ),
                     ),
             ],
@@ -4533,6 +4604,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                               ),
                             ),
                           ),
+                          if (_canDeleteOrders) ...[ // Operations-only managers cannot delete orders
                           SizedBox(width: 4.w),
                           InkWell(
                             onTap: () => _cancelOrder(orderId),
@@ -4546,6 +4618,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                               ),
                             ),
                           ),
+                          ],
                         ],
                       ),
                     ],
@@ -4793,6 +4866,10 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                               ],
                             ),
                           ),
+                          if (_canEditServed(order)) ...[
+                            _editServedButton(order, 13.sp),
+                            SizedBox(width: 8.w),
+                          ],
                           IconButton(
                             icon: Icon(
                               LucideIcons.printer,
@@ -4889,7 +4966,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                   // ── Collect Payment (active, unpaid orders) ──
                   if (!isPaid && !isServed && !isPayLaterOrder) ...[
                     if (truckBill.discountAmount > 0) ...[
-                      _buildPayableRow(truckBill),
+                      _buildPayableRow(truckBill, large: true),
                       SizedBox(height: 8.h),
                     ],
                     Text(
@@ -4994,6 +5071,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                             ),
                           ),
                         ),
+                        if (_canDeleteOrders) ...[ // Operations-only managers cannot delete orders
                         SizedBox(width: 8.w),
                         Expanded(
                           child: OutlinedButton(
@@ -5016,6 +5094,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                             ),
                           ),
                         ),
+                        ],
                       ],
                     ),
                   ],

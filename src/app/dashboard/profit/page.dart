@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../utils/apiClient.dart';
 import '../../../utils/apiConfig.dart';
 import '../../context/AuthContext.dart';
+import '../../../utils/expense_groups.dart';
 import 'package:fl_chart/fl_chart.dart';
 
 class ProfitDashboardPage extends ConsumerStatefulWidget {
@@ -35,7 +36,8 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
   late DateTime _formDate;
 
   final List<String> _categories = [
-    "RENT", "SALARY", "RAW_MATERIAL", "ELECTRICITY", "WATER", "GAS",
+    "RENT", "SALARY", "RAW_MATERIAL", "MILK", "CIGARETTES", "DISPOSABLE",
+    "ELECTRICITY", "WATER", "GAS",
     "INTERNET", "STAFF_BENEFITS", "MAINTENANCE", "REPAIRS", "EQUIPMENT",
     "MARKETING", "ADVERTISING", "DISCOUNTS_GIVEN", "PAYMENT_FEES",
     "DELIVERY", "PACKAGING", "TAXES", "LICENSES", "OTHER"
@@ -72,6 +74,22 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
   }
 
   String _fmtDate(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  // Website: quick date filters (today | yesterday | week | month | lastmonth | custom)
+  String _quickFilter = 'custom';
+  // which expense groups are expanded
+  final Map<String, bool> _openGroups = {};
+
+  void _applyQuickFilter(String key) {
+    final r = expenseQuickRange(key, DateTime.now());
+    if (r == null) return;
+    setState(() {
+      _quickFilter = key;
+      _startDate = r.from;
+      _endDate = r.to;
+    });
+    _fetchAllData();
+  }
 
   String _fmtCurrency(dynamic val) {
     if (val == null) return '0';
@@ -217,10 +235,23 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
     setState(() => _isLoading = true);
     try {
       await apiFetch('/api/expenses/$id', method: 'DELETE');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Deleted'), backgroundColor: Colors.green));
+      }
       _fetchAllData();
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Delete failed')));
-      setState(() => _isLoading = false);
+      // show the server's real answer (e.g. not allowed) instead of a generic error
+      final msg = e is ApiException
+          ? (e.status == 403
+              ? "You don't have permission to delete expenses. Ask the owner."
+              : (e.message.isNotEmpty ? e.message : 'Delete failed'))
+          : 'Delete failed';
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(msg), backgroundColor: Colors.red));
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -536,7 +567,10 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                 Container(
                   padding: EdgeInsets.all(24.r),
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(40.r), border: Border.all(color: Colors.grey.shade100)),
-                  child: LayoutBuilder(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                  LayoutBuilder(
                     builder: (ctx, constraints) {
                       final isMobile = constraints.maxWidth < 750;
                       return Flex(
@@ -608,7 +642,7 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                             onPressed: () async {
                               final picked = await showDateRangePicker(context: context, firstDate: DateTime(2020), lastDate: DateTime.now());
                               if (picked != null) {
-                                setState(() { _startDate = picked.start; _endDate = picked.end; });
+                                setState(() { _quickFilter = 'custom'; _startDate = picked.start; _endDate = picked.end; });
                                 _fetchAllData();
                               }
                             },
@@ -626,6 +660,10 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                   );
                 },
               ),
+                  SizedBox(height: 20.h),
+                  _buildQuickFilters(),
+                    ],
+                  ),
             ),
                 SizedBox(height: 32.h),
 
@@ -823,42 +861,7 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                                       ),
                                     ),
                                     Divider(height: 1, color: Colors.grey.shade100),
-                                    ListView.separated(
-                                      shrinkWrap: true,
-                                      physics: const NeverScrollableScrollPhysics(),
-                                      itemCount: _expenses.length,
-                                      separatorBuilder: (_, _) => Divider(height: 1, color: Colors.grey.shade50),
-                                      itemBuilder: (ctx, idx) {
-                                        final exp = _expenses[idx];
-                                        return Padding(
-                                          padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 20.h),
-                                          child: Row(
-                                            children: [
-                                              Expanded(
-                                                flex: 2,
-                                                child: Column(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text((exp['title']?.toString().isNotEmpty == true ? exp['title'] : exp['category']).toString().toUpperCase(), style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
-                                                    Text(exp['category'].toString().replaceAll('_', ' '), style: TextStyle(fontSize: 10.sp, fontWeight: FontWeight.bold, color: Colors.grey)),
-                                                  ],
-                                                ),
-                                              ),
-                                              Expanded(
-                                                child: Text(_fmtDate(DateTime.tryParse(exp['expenseDate']?.toString() ?? '') ?? DateTime.now()), style: TextStyle(fontSize: 11.sp, fontWeight: FontWeight.bold, color: Colors.grey)),
-                                              ),
-                                              Expanded(
-                                                child: Text('-₹${exp['amount']}', style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w900, color: Colors.red), textAlign: TextAlign.right),
-                                              ),
-                                              IconButton(
-                                                onPressed: () => _handleDeleteExpense(exp['_id']),
-                                                icon: Icon(LucideIcons.trash2, color: Colors.red, size: 16.sp),
-                                              )
-                                            ],
-                                          ),
-                                        );
-                                      },
-                                    )
+                                    _buildExpenseGroups(isLimited),
                                   ],
                                 ),
                               )
@@ -1051,6 +1054,155 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
             ),
           ),
     );
+  }
+
+  Widget _buildQuickFilters() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final f in expenseQuickFilters) ...[
+            Padding(
+              padding: EdgeInsets.only(right: 8.w),
+              child: InkWell(
+                onTap: () => _applyQuickFilter(f.key),
+                borderRadius: BorderRadius.circular(12.r),
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
+                  decoration: BoxDecoration(
+                    color: _quickFilter == f.key ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(12.r),
+                    border: _quickFilter == f.key ? null : Border.all(color: const Color(0xFFF1F5F9)),
+                  ),
+                  child: Text(
+                    f.value.toUpperCase(),
+                    style: TextStyle(
+                      fontSize: 10.sp,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.5,
+                      color: _quickFilter == f.key ? Colors.white : const Color(0xFF94A3B8),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // Website: same-type expenses grouped (OTHER by title); a group with more
+  // than one entry is one row with the total and opens to the date-wise rows.
+  Widget _buildExpenseGroups(bool isLimited) {
+    final groups = groupExpenses(_expenses);
+    String money(num v) => v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(2);
+    num amountOf(Map e) => e['amount'] is num ? e['amount'] : num.tryParse('${e['amount']}') ?? 0;
+
+    Widget row({
+      required Widget details,
+      required String date,
+      required String amount,
+      required Widget action,
+      bool nested = false,
+      VoidCallback? onTap,
+    }) {
+      return InkWell(
+        onTap: onTap,
+        child: Container(
+          color: nested ? const Color(0x99F8FAFC) : null,
+          padding: EdgeInsets.fromLTRB(nested ? 48.w : 32.w, nested ? 16.h : 20.h, 16.w, nested ? 16.h : 20.h),
+          child: Row(
+            children: [
+              Expanded(flex: 2, child: details),
+              Expanded(
+                child: Text(date,
+                    style: TextStyle(fontSize: 11.sp, fontWeight: FontWeight.bold, color: const Color(0xFF64748B))),
+              ),
+              Expanded(
+                child: Text(amount,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                        fontSize: 12.sp,
+                        fontWeight: FontWeight.w900,
+                        color: nested ? const Color(0xFFF87171) : const Color(0xFFEF4444))),
+              ),
+              SizedBox(width: 48.w, child: Center(child: action)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget deleteBtn(Map exp, double size) => isLimited
+        ? const SizedBox.shrink()
+        : IconButton(
+            onPressed: () => _handleDeleteExpense('${exp['_id']}'),
+            icon: Icon(LucideIcons.trash2, color: const Color(0xFFCBD5E1), size: size),
+            tooltip: 'Delete',
+          );
+
+    final children = <Widget>[];
+    for (final g in groups) {
+      if (children.isNotEmpty) children.add(Divider(height: 1, color: Colors.grey.shade50));
+      // one entry only → plain row, nothing to expand
+      if (g.items.length == 1) {
+        final exp = g.items.first;
+        final cat = '${exp['category'] ?? ''}';
+        final title = '${exp['title'] ?? ''}';
+        children.add(row(
+          details: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text((title.isNotEmpty ? title : cat).toUpperCase(),
+                  style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w900, color: const Color(0xFF1E293B))),
+              Text(cat.replaceAll('_', ' '),
+                  style: TextStyle(fontSize: 10.sp, fontWeight: FontWeight.bold, color: const Color(0xFF94A3B8))),
+            ],
+          ),
+          date: expenseDateLabel(exp['expenseDate']),
+          amount: '-₹${money(amountOf(exp))}',
+          action: deleteBtn(exp, 16.sp),
+        ));
+        continue;
+      }
+      final open = _openGroups[g.key] == true;
+      children.add(row(
+        onTap: () => setState(() => _openGroups[g.key] = !open),
+        details: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(g.niceName.toUpperCase(),
+                style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w900, color: const Color(0xFF1E293B))),
+            Text('${g.items.length} entries',
+                style: TextStyle(fontSize: 10.sp, fontWeight: FontWeight.bold, color: const Color(0xFF94A3B8))),
+          ],
+        ),
+        date: '${expenseDateLabel(g.items.last['expenseDate'])} – ${expenseDateLabel(g.items.first['expenseDate'])}',
+        amount: '-₹${money(g.total)}',
+        action: AnimatedRotation(
+          turns: open ? 0.5 : 0,
+          duration: const Duration(milliseconds: 200),
+          child: Icon(LucideIcons.chevronDown, size: 16.sp, color: const Color(0xFF94A3B8)),
+        ),
+      ));
+      if (open) {
+        for (final exp in g.items) {
+          final title = '${exp['title'] ?? ''}';
+          children.add(row(
+            nested: true,
+            details: Text(
+              (title.isNotEmpty ? title : '${exp['category'] ?? ''}'.replaceAll('_', ' ')).toUpperCase(),
+              style: TextStyle(fontSize: 11.sp, fontWeight: FontWeight.bold, color: const Color(0xFF64748B)),
+            ),
+            date: expenseDateLabel(exp['expenseDate']),
+            amount: '-₹${money(amountOf(exp))}',
+            action: deleteBtn(exp, 15.sp),
+          ));
+        }
+      }
+    }
+    return Column(children: children);
   }
 
   Widget _buildKpiCard(String title, String value, Color valueColor, {IconData? icon}) {

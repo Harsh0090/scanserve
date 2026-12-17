@@ -237,8 +237,10 @@ class KotPrintService {
     bool? liveOrderKOT,
     String? printerName,
     int? printNodePrinterId,
+    bool? kotHindi,
   }) async {
     final Map<String, dynamic> data = {};
+    if (kotHindi != null) data['kotHindi'] = kotHindi;
     if (autoPrintKOT != null) data['autoPrintKOT'] = autoPrintKOT;
     if (autoPrintBill != null) data['autoPrintBill'] = autoPrintBill;
     if (liveOrderKOT != null) data['liveOrderKOT'] = liveOrderKOT;

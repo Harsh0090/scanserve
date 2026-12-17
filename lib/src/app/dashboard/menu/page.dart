@@ -8,6 +8,8 @@ import '../../context/AuthContext.dart';
 import 'package:dio/dio.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../utils/responsive.dart';
+import '../../components/kitchen_night_controls.dart';
+import '../../../services/auto_kot_print_service.dart';
 
 class MenuPage extends ConsumerStatefulWidget {
   const MenuPage({super.key});
@@ -15,7 +17,17 @@ class MenuPage extends ConsumerStatefulWidget {
   ConsumerState<MenuPage> createState() => _MenuPageState();
 }
 
-class _MenuPageState extends ConsumerState<MenuPage> {
+class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
+  // 🌙 which menu the owner is viewing / adding to (website menuTab)
+  String _menuTab = 'DAY';
+
+  @override
+  String? get kitchenRestaurantId =>
+      AutoKotPrintManager.restaurantIdOf(ref.read(authProvider).user);
+  @override
+  String get kitchenDefaultClosedMessage =>
+      'Kitchen is closed right now. Please order again later.';
+
   bool _isLoading = true;
   bool _isActionLoading = false;
   List<dynamic> _categories = [];
@@ -63,11 +75,13 @@ class _MenuPageState extends ConsumerState<MenuPage> {
       _loadMenu();
       _loadInventory();
       _checkUploadStatus();
+      initKitchenStatus();
     });
   }
 
   @override
   void dispose() {
+    disposeKitchenStatus();
     _editNameController.dispose();
     _editPriceController.dispose();
     _editDescriptionController.dispose();
@@ -326,6 +340,7 @@ class _MenuPageState extends ConsumerState<MenuPage> {
           'categories': _itemCategoryId,
           'description': _itemDescription,
           'skipKitchen': _skipKitchen,
+          'menuType': _menuTab, // 🌙 DAY or NIGHT (the tab you are on)
         },
       );
 
@@ -814,6 +829,76 @@ class _MenuPageState extends ConsumerState<MenuPage> {
     );
   }
 
+  // ── 🌙 COPY ITEM TO DAY / NIGHT MENU (website copyItemToMenu) ─────────────
+  Future<void> _openCopyModal(dynamic item) async {
+    if (item is! Map) return;
+    final first = (item['categories'] is List && (item['categories'] as List).isNotEmpty)
+        ? item['categories'][0]
+        : item['category'];
+    final firstId = first is Map ? '${first['_id'] ?? ''}' : '${first ?? ''}';
+    final to = _menuTab == 'NIGHT' ? 'DAY' : 'NIGHT';
+    final catId = await showCopyToMenuDialog(
+      context,
+      item: item,
+      to: to,
+      categories: _categories,
+      initialCategoryId: firstId,
+    );
+    if (catId == null || !mounted) return;
+    await _copyItemToMenu(item, to, catId);
+  }
+
+  Future<void> _copyItemToMenu(Map item, String to, String chosenCatId) async {
+    final user = ref.read(authProvider).user;
+    if (user == null) return;
+    try {
+      final created = await apiFetch(
+        '/api/${_getBaseUrl(user)}/item',
+        method: 'POST',
+        data: {
+          'name': item['name'],
+          'basePrice': num.tryParse('${item['price'] ?? item['basePrice'] ?? 0}') ?? 0,
+          'categories': [chosenCatId],
+          'description': item['description'] ?? '',
+          'skipKitchen': item['skipKitchen'] == true,
+          'makingCost': num.tryParse('${item['makingCost'] ?? 0}') ?? 0,
+          'menuType': to,
+        },
+      );
+      // 📦 copy the recipe too, so inventory is deducted for the copy as well
+      final recipe = item['recipe'];
+      final newId = created is Map && created['item'] is Map ? created['item']['_id'] : null;
+      if (recipe is List && recipe.isNotEmpty && newId != null) {
+        try {
+          await apiFetch('/api/global-menu/item/$newId/recipe',
+              method: 'PATCH', data: {'recipe': recipe});
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Item copied, but recipe was not copied. Add it in Recipe Builder.'),
+              backgroundColor: Colors.red,
+            ));
+          }
+        }
+      }
+      await _loadMenu();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(to == 'NIGHT'
+              ? 'Copied to Night menu (change its price there)'
+              : 'Copied to Day menu'),
+        ));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('$e'.replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.red,
+        ));
+      }
+    }
+  }
+
   /// Robust check whether an item belongs to the selected category.
   /// Handles:
   /// - `i['categories']` as List of String IDs or List of Maps with `_id`
@@ -916,6 +1001,7 @@ class _MenuPageState extends ConsumerState<MenuPage> {
 
     // Filter items based on search term and selected category
     final filteredItems = _items.where((i) {
+      if (menuTypeOf(i) != _menuTab) return false; // 🌙 current tab only
       final name = (i['name'] ?? i['globalItem']?['name'] ?? '')
           .toString()
           .toLowerCase();
@@ -1066,6 +1152,15 @@ class _MenuPageState extends ConsumerState<MenuPage> {
             ),
           ),
 
+          // Kitchen ON/OFF strip
+          KitchenStrip(
+            open: kitchenOpen,
+            saving: kitchenSaving,
+            onToggle: () => toggleKitchen(),
+          ),
+          // 🌙 Night menu strip
+          NightMenuStrip(restaurantId: kitchenRestaurantId),
+
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1086,6 +1181,16 @@ class _MenuPageState extends ConsumerState<MenuPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: MenuTypeTabs(
+                            value: _menuTab,
+                            dayCount: _items.where((x) => menuTypeOf(x) == 'DAY').length,
+                            nightCount: _items.where((x) => menuTypeOf(x) == 'NIGHT').length,
+                            onChanged: (v) => setState(() => _menuTab = v),
+                          ),
+                        ),
+                        SizedBox(height: 12.h),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           crossAxisAlignment: CrossAxisAlignment.end,
@@ -1098,8 +1203,8 @@ class _MenuPageState extends ConsumerState<MenuPage> {
                                   color: const Color(0xFF0F172A),
                                   letterSpacing: -1,
                                 ),
-                                children: const [
-                                  TextSpan(text: 'LIVE '),
+                                children: [
+                                  TextSpan(text: _menuTab == 'NIGHT' ? 'NIGHT ' : 'LIVE '),
                                   TextSpan(
                                     text: 'MENU',
                                     style: TextStyle(color: Color(0xFFFF4D00)),
@@ -2071,6 +2176,34 @@ class _MenuPageState extends ConsumerState<MenuPage> {
                                                       ),
                                                       SizedBox(height: 5.h),
 
+                                                      // 🌙 Copy to Day / Night menu (owner only)
+                                                      if (ref.read(authProvider).user?['role'] == 'owner') ...[
+                                                        InkWell(
+                                                          onTap: () => _openCopyModal(i),
+                                                          borderRadius: BorderRadius.circular(6.r),
+                                                          child: Container(
+                                                            width: double.infinity,
+                                                            padding: EdgeInsets.symmetric(vertical: 5.h),
+                                                            decoration: BoxDecoration(
+                                                              color: const Color(0xFFEEF2FF),
+                                                              borderRadius: BorderRadius.circular(6.r),
+                                                            ),
+                                                            alignment: Alignment.center,
+                                                            child: Text(
+                                                              _menuTab == 'NIGHT' ? '☀️ COPY TO DAY MENU' : '🌙 COPY TO NIGHT MENU',
+                                                              maxLines: 1,
+                                                              overflow: TextOverflow.ellipsis,
+                                                              style: TextStyle(
+                                                                fontSize: 8.5.sp,
+                                                                fontWeight: FontWeight.w900,
+                                                                color: const Color(0xFF4F46E5),
+                                                                letterSpacing: 0.5,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        SizedBox(height: 5.h),
+                                                      ],
                                                       // Action Buttons Row 3: Recipe Builder
                                                       InkWell(
                                                         onTap: () =>
@@ -2249,7 +2382,8 @@ class _MenuPageState extends ConsumerState<MenuPage> {
           ),
           SizedBox(height: 14.h),
           // All Items Button
-          _buildCategoryItem('all', 'All Items', count: _items.length),
+          _buildCategoryItem('all', 'All Items',
+              count: _items.where((x) => menuTypeOf(x) == _menuTab).length),
           SizedBox(height: 6.h),
           // Reorderable list for categories
           Expanded(
@@ -2425,14 +2559,28 @@ class _MenuPageState extends ConsumerState<MenuPage> {
                         ),
                       ),
                       SizedBox(width: 12.w),
-                      Text(
-                        'NEW ENTRY',
-                        style: TextStyle(
-                          fontSize: 12.sp,
-                          fontWeight: FontWeight.w900,
-                          color: const Color(0xFF0F172A),
-                          letterSpacing: 1,
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'NEW ENTRY',
+                            style: TextStyle(
+                              fontSize: 12.sp,
+                              fontWeight: FontWeight.w900,
+                              color: const Color(0xFF0F172A),
+                              letterSpacing: 1,
+                            ),
+                          ),
+                          Text(
+                            _menuTab == 'NIGHT' ? '🌙 ADDING TO NIGHT MENU' : '☀️ ADDING TO DAY MENU',
+                            style: TextStyle(
+                              fontSize: 9.sp,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1,
+                              color: _menuTab == 'NIGHT' ? const Color(0xFF4F46E5) : Colors.grey,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

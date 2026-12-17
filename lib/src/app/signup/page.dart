@@ -28,7 +28,45 @@ class _SignupPageState extends ConsumerState<SignupPage> {
     'phone': '',
     'gstEnabled': false,
     'gstRate': 5,
+    'hasGames': false, // Games Billing (website signup)
+    'hasAttendance': false, // Attendance & salary module (optional)
   };
+
+  // Website signup option rows ("Enable Games Billing", "Staff Attendance & Salary").
+  Widget _buildOptionRow(String key, String label, String hint) {
+    return Container(
+      margin: EdgeInsets.only(top: 8.h),
+      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 6.h),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(16.r),
+      ),
+      child: Row(
+        children: [
+          Checkbox(
+            value: _form[key] == true,
+            activeColor: const Color(0xFFFF5C00),
+            onChanged: (val) => setState(() => _form[key] = val == true),
+          ),
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _form[key] = _form[key] != true),
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 14.sp, fontWeight: FontWeight.bold, color: const Color(0xFF0F172A))),
+            ),
+          ),
+          Text(hint.toUpperCase(),
+              style: TextStyle(
+                  fontSize: 10.sp,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.5,
+                  color: const Color(0xFF94A3B8))),
+          SizedBox(width: 8.w),
+        ],
+      ),
+    );
+  }
 
   final List<Map<String, String>> _onboardingData = [
     {
@@ -371,6 +409,9 @@ class _SignupPageState extends ConsumerState<SignupPage> {
                               ),
                             ),
                           ),
+
+                        _buildOptionRow('hasGames', 'Enable Games Billing', 'Snooker · UNO · etc'),
+                        _buildOptionRow('hasAttendance', 'Staff Attendance & Salary', 'Late · Leave · Payroll'),
                         
                         SizedBox(height: 12.h),
                         SizedBox(

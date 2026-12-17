@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../context/AuthContext.dart';
 import '../../utils/apiClient.dart';
+import '../../utils/order_edit_auth.dart';
 import '../../services/kot_print_service.dart';
 import '../../services/auto_kot_print_service.dart';
 import 'customer_details.dart';
@@ -314,6 +315,21 @@ class _MenuModalState extends ConsumerState<MenuModal> {
   }
 
   void _updateExistingQuantity(String lineId, int delta) {
+    // OWNER REQUEST 2026-12-05: "Operations only" managers cannot change the
+    // quantity of items already ordered (going down to 0 = removing the item is
+    // unchanged). They can add more from the menu as a new round.
+    final cur = _existingItems[lineId];
+    if (cur != null &&
+        !canEditOrderQty(ref.read(authProvider).user) &&
+        math.max(0, (cur['quantity'] as int) + delta) > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(milliseconds: 3500),
+        content: Text(delta > 0
+            ? 'To add more, add this item from the menu. Only the owner / Full manager can change quantity.'
+            : 'Only the owner / Full access manager can change quantity.'),
+      ));
+      return;
+    }
     setState(() {
       if (!_existingItems.containsKey(lineId)) return;
       final line = _existingItems[lineId];
@@ -471,13 +487,40 @@ class _MenuModalState extends ConsumerState<MenuModal> {
           }
         }
 
-        // Apply quantity reductions
-        for (final line in reducedLines) {
-          await apiFetch('/api/orders/$orderId/update-item', method: 'PATCH', data: {
-            'lineId': line['_id'],
-            'quantity': line['quantity'],
-            'skipAutoPrint': !shouldPrintKOT,
-          });
+        // QUANTITY CHANGES: owner / Full manager must type their own password
+        // (asked once, kept 2 min) — server: middleware/orderEditAuth.js
+        String editPassword = '';
+        if (reducedLines.isNotEmpty || increasedLines.isNotEmpty) {
+          if (!canEditOrderQty(ref.read(authProvider).user)) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              duration: Duration(milliseconds: 3500),
+              content: Text('Only the owner / Full access manager can change quantity.'),
+            ));
+            setState(() => _isSubmitting = false);
+            return;
+          }
+          final pwd = await getEditPassword(context);
+          if (pwd == null) {
+            if (mounted) setState(() => _isSubmitting = false);
+            return; // cancelled
+          }
+          editPassword = pwd;
+        }
+
+        // Apply quantity changes (reduced AND increased — the website saves
+        // both; increases used to be printed on the KOT but never saved).
+        for (final line in [...reducedLines, ...increasedLines]) {
+          try {
+            await apiFetch('/api/orders/$orderId/update-item', method: 'PATCH', data: {
+              'lineId': line['_id'],
+              'quantity': line['quantity'],
+              'skipAutoPrint': !shouldPrintKOT,
+              'editPassword': editPassword,
+            });
+          } catch (qtyErr) {
+            if (isEditPasswordError(qtyErr)) forgetEditPassword();
+            rethrow;
+          }
         }
 
         // Append brand-new items from cart

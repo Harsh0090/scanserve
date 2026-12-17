@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/apiClient.dart';
 import '../../context/AuthContext.dart';
+import 'customers_section.dart';
 import 'package:fl_chart/fl_chart.dart';
 
 class AnalyticsPage extends ConsumerStatefulWidget {
@@ -22,6 +23,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
 
   late DateTime _startDate;
   late DateTime _endDate;
+  String _tab = 'overview'; // website tabs: "overview" | "customers"
 
   @override
   void initState() {
@@ -331,9 +333,45 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                 );
               },
             ),
-            SizedBox(height: 32.h),
+            SizedBox(height: 24.h),
 
-            if (_selectedBranch.isEmpty)
+            // TABS (website: Overview / Customers)
+            Wrap(
+              spacing: 8.w,
+              children: [
+                for (final t in const [('overview', 'Overview'), ('customers', 'Customers')])
+                  InkWell(
+                    onTap: () => setState(() => _tab = t.$1),
+                    borderRadius: BorderRadius.circular(16.r),
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 10.h),
+                      decoration: BoxDecoration(
+                        color: _tab == t.$1 ? const Color(0xFF0F172A) : Colors.white,
+                        borderRadius: BorderRadius.circular(16.r),
+                        border: _tab == t.$1 ? null : Border.all(color: const Color(0xFFF1F5F9)),
+                      ),
+                      child: Text(
+                        t.$2.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 12.sp,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.5,
+                          color: _tab == t.$1 ? Colors.white : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            SizedBox(height: 24.h),
+
+            if (_tab == 'customers' && _selectedBranch.isNotEmpty)
+              CustomersSection(
+                branchId: _selectedBranch,
+                startDate: _formatDate(_startDate),
+                endDate: _formatDate(_endDate),
+              )
+            else if (_selectedBranch.isEmpty)
               Container(
                 width: double.infinity,
                 padding: EdgeInsets.symmetric(vertical: 60.h),
@@ -421,7 +459,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                       crossAxisCount: crossAxisCount,
                       mainAxisSpacing: 16.r,
                       crossAxisSpacing: 16.r,
-                      mainAxisExtent: 105,
+                      mainAxisExtent: 110, // 105 overflowed by 0.26 px
                     ),
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
@@ -430,6 +468,14 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                   );
                 },
               ),
+              if (user?['hasGames'] == true) ...[
+                SizedBox(height: 16.h),
+                GameIncomeCard(
+                  branchId: _selectedBranch,
+                  startDate: _formatDate(_startDate),
+                  endDate: _formatDate(_endDate),
+                ),
+              ],
               if (isFoodTruck || isRestaurant) ...[
                 SizedBox(height: 24.h),
                 // Full width when stacked, as on the website (grid-cols-1).

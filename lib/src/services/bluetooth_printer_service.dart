@@ -251,7 +251,15 @@ class BluetoothPrinterService {
           itemName = raw['name']?.toString() ?? 'Item';
         }
         qty = (raw['quantity'] is num) ? (raw['quantity'] as num).toInt() : 1;
-        note = raw['instruction']?.toString() ?? raw['note']?.toString();
+        // first non-empty of note / notes / instruction (an empty
+        // `instruction` must not hide a real `note`)
+        for (final k in const ['note', 'notes', 'instruction']) {
+          final v = raw[k]?.toString().trim() ?? '';
+          if (v.isNotEmpty) {
+            note = v;
+            break;
+          }
+        }
       } else {
         try {
           itemName = (raw as dynamic).name ?? 'Item';
@@ -280,11 +288,14 @@ class BluetoothPrinterService {
         ]),
       );
 
+      // ITEM NOTE (website kotnote 2026-12-04): printed in bold under the item
+      // as ">> note". Thermal text mode prints only plain English letters, so
+      // Hindi / emoji are removed (the full note is on the screen).
       if (note != null && note.trim().isNotEmpty) {
         bytes.addAll(
           generator.text(
-            '  * Note: $note',
-            styles: const PosStyles(fontType: PosFontType.fontB),
+            '  ${kotNoteText(note)}',
+            styles: const PosStyles(bold: true),
           ),
         );
       }
@@ -608,3 +619,29 @@ class BluetoothPrinterService {
 final bluetoothPrinterServiceProvider = Provider<BluetoothPrinterService>((ref) {
   return BluetoothPrinterService();
 });
+
+/// KOT note line exactly like the backend's kotPrintService (kotnote):
+/// accents dropped, anything outside printable ASCII removed, spaces
+/// collapsed; ">> (note - see screen)" when nothing printable is left.
+String kotNoteText(String raw) {
+  const accents = {
+    'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a',
+    'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e',
+    'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i',
+    'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
+    'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u',
+    'ñ': 'n', 'ç': 'c', 'ý': 'y',
+  };
+  final buf = StringBuffer();
+  for (final ch in raw.trim().split('')) {
+    final lower = ch.toLowerCase();
+    final mapped = accents[lower];
+    if (mapped != null) {
+      buf.write(ch == lower ? mapped : mapped.toUpperCase());
+    } else if (ch.codeUnitAt(0) >= 0x20 && ch.codeUnitAt(0) <= 0x7E) {
+      buf.write(ch);
+    }
+  }
+  final plain = buf.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  return plain.isNotEmpty ? '>> $plain' : '>> (note - see screen)';
+}

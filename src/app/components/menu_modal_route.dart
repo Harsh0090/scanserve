@@ -15,6 +15,9 @@ Future<void> showMenuModalFullScreen(
   Function(dynamic)? onOrderPlaced,
   VoidCallback? onClosed,
   bool isPickup = false,
+  // Games food picker: return the cart instead of placing an order. The
+  // modal closes itself after handing the cart over.
+  void Function(List<dynamic> cart)? onCartConfirmed,
 }) {
   final navigator = Navigator.of(context, rootNavigator: true);
   late final PageRoute<void> route;
@@ -44,6 +47,12 @@ Future<void> showMenuModalFullScreen(
             onOrderPlaced: onOrderPlaced,
             isPickup: isPickup,
             onClose: close,
+            onCartConfirmed: onCartConfirmed == null
+                ? null
+                : (cart) {
+                    close();
+                    onCartConfirmed(cart);
+                  },
           ),
         ),
       ),

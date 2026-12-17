@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
@@ -47,6 +48,22 @@ class _RestaurantMenuPageState extends State<RestaurantMenuPage>
   final Map<String, dynamic> _upsellData = {};
   String? _activeUpsellId;
 
+  // ── CALL WAITER (website waiter patch 2026-12-04) ──────────────────────────
+  bool _waiterSheetOpen = false;
+  int _waiterCooldown = 0; // seconds left before next call
+  bool _callingWaiter = false;
+  Timer? _cooldownTimer;
+
+  // ── TABLE BUSY (website tablebusy patch 2026-12-08) ─────────────────────────
+  bool _tableBusy = false;
+
+  // ── ITEM NOTE (customer comment per cart item, printed on the KOT) ─────────
+  final Map<String, TextEditingController> _noteCtrls = {};
+
+  bool get _hasTable =>
+      !_businessTypeFoodTruck && (widget.tableNumber ?? '').trim().isNotEmpty;
+  String get _tableNo => (widget.tableNumber ?? '').trim();
+
   late AnimationController _fadeController;
   late Animation<double> _fadeAnimation;
 
@@ -80,8 +97,67 @@ class _RestaurantMenuPageState extends State<RestaurantMenuPage>
   @override
   void dispose() {
     _fadeController.dispose();
+    _cooldownTimer?.cancel();
+    for (final c in _noteCtrls.values) {
+      c.dispose();
+    }
     super.dispose();
   }
+
+  void _startCooldown(int seconds) {
+    _cooldownTimer?.cancel();
+    setState(() => _waiterCooldown = seconds);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _waiterCooldown = max(0, _waiterCooldown - 1));
+      if (_waiterCooldown <= 0) t.cancel();
+    });
+  }
+
+  void _toast(String msg, {Color? color}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: color),
+    );
+  }
+
+  Future<void> _callWaiter(String reason) async {
+    if (_callingWaiter || _waiterCooldown > 0) return;
+    setState(() => _callingWaiter = true);
+    try {
+      await apiFetch('/api/public/call-waiter', method: 'POST', data: {
+        'restaurantId': widget.restaurantId,
+        'tableNumber': _tableNo,
+        'reason': reason,
+      });
+      _startCooldown(60);
+      _toast('Staff has been notified. Someone is coming!', color: const Color(0xFF16A34A));
+      if (mounted) setState(() => _waiterSheetOpen = false);
+    } on ApiException catch (e) {
+      if (e.status == 429) {
+        final left = int.tryParse('${(e.data is Map ? e.data['secondsLeft'] : null) ?? ''}') ?? 60;
+        _startCooldown(left);
+        _toast('⏳ ${e.message.isNotEmpty ? e.message : 'Staff already notified. Please wait a moment.'}');
+        if (mounted) setState(() => _waiterSheetOpen = false);
+      } else {
+        _toast(e.message.isNotEmpty ? e.message : 'Could not call waiter. Please try again.', color: Colors.red);
+      }
+    } catch (_) {
+      _toast('Could not call waiter. Please try again.', color: Colors.red);
+    } finally {
+      if (mounted) setState(() => _callingWaiter = false);
+    }
+  }
+
+  TextEditingController _noteCtrlFor(String itemId) =>
+      _noteCtrls.putIfAbsent(itemId, () {
+        final c = TextEditingController(text: '${_cart[itemId]?['note'] ?? ''}');
+        c.addListener(() {
+          final v = c.text.length > 200 ? c.text.substring(0, 200) : c.text;
+          if (_cart[itemId] != null) _cart[itemId] = {..._cart[itemId], 'note': v};
+        });
+        return c;
+      });
 
   Future<void> _initData() async {
     final prefs = await SharedPreferences.getInstance();
@@ -168,11 +244,13 @@ class _RestaurantMenuPageState extends State<RestaurantMenuPage>
 
       if (nextQty == 0) {
         _cart.remove(itemId);
+        _noteCtrls.remove(itemId)?.dispose();
       } else {
         _cart[itemId] = {
           ...item,
           'quantity': nextQty,
           'isUpsell': _cart[itemId]?['isUpsell'] ?? item['isUpsell'] ?? false,
+          'note': _cart[itemId]?['note'] ?? '', // keep the customer's note
         };
       }
     });
@@ -234,13 +312,14 @@ class _RestaurantMenuPageState extends State<RestaurantMenuPage>
                 'itemId': i['_id'],
                 'quantity': i['quantity'],
                 'isUpsell': i['isUpsell'] ?? false,
+                'note': '${i['note'] ?? ''}'.trim(), // customer comment
               },
             )
             .toList(),
       };
 
       final orderRes = await apiFetch(
-        '/api/orders',
+        '/api/public/orders',
         method: 'POST',
         data: payload,
       );
@@ -249,8 +328,31 @@ class _RestaurantMenuPageState extends State<RestaurantMenuPage>
         setState(() {
           _orderId = orderRes['_id'];
           _cart.clear();
+          for (final c in _noteCtrls.values) {
+            c.dispose();
+          }
+          _noteCtrls.clear();
           _orderSuccess = true;
         });
+      }
+    } on ApiException catch (err) {
+      // TABLE BUSY: another customer's bill is still open on this table —
+      // keep the cart, show the notice (server also rings the staff).
+      if (err.code == 'TABLE_BUSY' || err.status == 409) {
+        if (mounted) {
+          setState(() {
+            _isReviewModalOpen = false;
+            _isCheckingOut = false;
+            _tableBusy = true;
+          });
+        }
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to place order: $err'),
+            backgroundColor: Colors.red,
+          ),
+        );
       }
     } catch (err) {
       if (mounted) {
@@ -362,9 +464,256 @@ class _RestaurantMenuPageState extends State<RestaurantMenuPage>
               child: _buildFloatingCartBar(),
             ),
 
+          // CALL WAITER floating bell (every table QR page)
+          if (_hasTable)
+            Positioned(
+              right: 16.w,
+              bottom: (_cart.isNotEmpty ? 120 : 32).h,
+              child: _buildWaiterBell(),
+            ),
+
           // Review/Checkout Modal Overlay
           if (_isReviewModalOpen) _buildReviewCheckoutModal(),
+
+          if (_waiterSheetOpen) _buildWaiterSheet(),
+          if (_tableBusy) _buildTableBusyNotice(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildWaiterBell() {
+    return GestureDetector(
+      onTap: () => setState(() => _waiterSheetOpen = true),
+      child: Semantics(
+        label: 'Call waiter',
+        button: true,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [Color(0xFFF97316), Color(0xFFF59E0B)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                boxShadow: [BoxShadow(color: Color(0x66F97316), blurRadius: 18, offset: Offset(0, 6))],
+              ),
+              child: const Icon(LucideIcons.bellRing, color: Colors.white, size: 24),
+            ),
+            if (_waiterCooldown > 0)
+              Positioned(
+                top: -4,
+                right: -4,
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 22),
+                  height: 22,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                  child: Text(
+                    '$_waiterCooldown',
+                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWaiterSheet() {
+    const options = [
+      ('WAITER', 'Call Waiter', LucideIcons.bellRing),
+      ('WATER', 'Need Water', LucideIcons.droplets),
+      ('BILL', 'Bring Bill', LucideIcons.receiptText),
+    ];
+    final disabled = _callingWaiter || _waiterCooldown > 0;
+    return Positioned.fill(
+      child: GestureDetector(
+        onTap: () => setState(() => _waiterSheetOpen = false),
+        child: Container(
+          color: Colors.black.withAlpha(178),
+          alignment: Alignment.bottomCenter,
+          child: GestureDetector(
+            onTap: () {},
+            child: Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(maxWidth: 512),
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(40)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 48,
+                      height: 4,
+                      decoration: BoxDecoration(color: Colors.grey.shade200, borderRadius: BorderRadius.circular(4)),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'NEED HELP?',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                      ),
+                      IconButton(
+                        onPressed: () => setState(() => _waiterSheetOpen = false),
+                        icon: const Icon(LucideIcons.x, color: Colors.grey, size: 20),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    'Table $_tableNo • staff will get an alert right away',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      for (final (reason, label, icon) in options) ...[
+                        Expanded(
+                          child: Opacity(
+                            opacity: disabled ? 0.4 : 1,
+                            child: InkWell(
+                              onTap: disabled ? null : () => _callWaiter(reason),
+                              borderRadius: BorderRadius.circular(16),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF7ED),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(color: const Color(0xFFFED7AA)),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(icon, color: const Color(0xFFF97316), size: 22),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      label,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFF334155),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (reason != 'BILL') const SizedBox(width: 12),
+                      ],
+                    ],
+                  ),
+                  if (_waiterCooldown > 0) ...[
+                    const SizedBox(height: 16),
+                    Center(
+                      child: Text(
+                        'Staff notified ✓ You can call again in ${_waiterCooldown}s',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFFD97706), fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTableBusyNotice() {
+    final disabled = _callingWaiter || _waiterCooldown > 0;
+    return Positioned.fill(
+      child: Container(
+        color: Colors.black.withAlpha(178),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 400),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(28)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Table $_tableNo',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFD97706)),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'This table is still in use',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'There is an open bill on this table from an earlier order. The staff needs to clear the table before a new order can be placed.',
+                style: TextStyle(fontSize: 14, height: 1.45, color: Color(0xFF475569)),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Your cart is saved. If you ordered here earlier, use the same phone number.',
+                style: TextStyle(fontSize: 12, height: 1.45, color: Color(0xFF94A3B8)),
+              ),
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  if (_hasTable) ...[
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: disabled ? null : () => _callWaiter('WAITER'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF0F172A),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        child: Text(
+                          _waiterCooldown > 0
+                              ? 'Staff notified'
+                              : _callingWaiter
+                                  ? 'Calling...'
+                                  : 'Call staff',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => setState(() => _tableBusy = false),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        foregroundColor: const Color(0xFF334155),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: const Text('Close', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1051,6 +1400,37 @@ class _RestaurantMenuPageState extends State<RestaurantMenuPage>
                               fontSize: 12.sp,
                               fontWeight: FontWeight.bold,
                               color: Colors.grey,
+                            ),
+                          ),
+                          // ITEM NOTE (customer comment, goes to the kitchen)
+                          Container(
+                            margin: EdgeInsets.only(top: 8.h, right: 8.w),
+                            padding: EdgeInsets.symmetric(horizontal: 10.w),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12.r),
+                              border: Border.all(color: Colors.grey.shade200),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(LucideIcons.messageSquareText, size: 14.sp, color: Colors.grey),
+                                SizedBox(width: 8.w),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _noteCtrlFor('${i['_id']}'),
+                                    maxLength: 200,
+                                    style: TextStyle(fontSize: 12.sp),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      counterText: '',
+                                      border: InputBorder.none,
+                                      hintText: 'Add a note (e.g. less spicy, no onion)',
+                                      hintStyle: TextStyle(fontSize: 12.sp, color: Colors.grey),
+                                      contentPadding: EdgeInsets.symmetric(vertical: 10.h),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],

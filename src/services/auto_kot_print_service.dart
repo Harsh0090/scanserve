@@ -5,6 +5,7 @@ import 'package:socket_io_client/socket_io_client.dart' as IO;
 import '../app/context/AuthContext.dart';
 import '../utils/apiConfig.dart';
 import 'bluetooth_printer_service.dart';
+import 'live_socket.dart';
 import 'kot_print_service.dart';
 import 'print_dedupe.dart';
 
@@ -114,7 +115,27 @@ class AutoKotPrintManager {
   final Map<String, Map<String, String?>> _orderMeta = {};
 
   IO.Socket? _socket;
+  SocketKeepAlive? _keepAlive;
   String? _restaurantId;
+
+  /// Room events forwarded to [LiveEvents] so every screen (waiter alerts,
+  /// kitchen switch, night menu, table colours…) hears this one always-on
+  /// root socket — like the website's single dashboard socket.
+  static const List<String> forwardedEvents = [
+    'new_order',
+    'order_modified',
+    'order_updated',
+    'order_status_changed',
+    'order_cancelled',
+    'order_ready',
+    'order_acknowledged',
+    'table_cleared',
+    'waiter_called',
+    'kitchen_status_changed',
+    'night_menu_changed',
+    'print_agent_connected',
+    'print_agent_error',
+  ];
 
   String? get connectedRestaurantId => _restaurantId;
 
@@ -286,21 +307,30 @@ class AutoKotPrintManager {
     disconnect();
     _restaurantId = restaurantId;
 
-    _socket = IO.io(ApiConfig.baseUrl, <String, dynamic>{
-      'transports': ['websocket'],
-      'autoConnect': true,
-      'forceNew': true, // independent from the Orders page connection
-      'path': '/socket.io',
-      'auth': {'restaurantId': restaurantId},
-    });
+    // forceNew: independent from the Orders page connection
+    _socket = IO.io(ApiConfig.baseUrl, liveSocketOptions(restaurantId, forceNew: true));
+    final socket = _socket!;
 
-    _socket?.onConnect((_) => debugPrint('✅ AutoKOT socket connected: ${_socket?.id}'));
-    _socket?.onDisconnect((reason) => debugPrint('❌ AutoKOT socket disconnected: $reason'));
-    _socket?.on('new_order', handleNewOrder);
-    _socket?.on('order_modified', handleOrderModified);
+    socket.onConnect((_) => debugPrint('✅ AutoKOT socket connected: ${socket.id}'));
+    socket.onDisconnect((reason) => debugPrint('❌ AutoKOT socket disconnected: $reason'));
+    // KOT printing — unchanged
+    socket.on('new_order', handleNewOrder);
+    socket.on('order_modified', handleOrderModified);
+
+    // Live orders fix (room check, auth retry, resume refetch)
+    _keepAlive = SocketKeepAlive(socket, label: 'root');
+
+    for (final name in forwardedEvents) {
+      socket.on(name, (data) => LiveEvents.emit(name, data));
+    }
   }
 
   void disconnect() {
+    _keepAlive?.dispose();
+    _keepAlive = null;
+    for (final name in forwardedEvents) {
+      _socket?.off(name);
+    }
     _socket?.off('new_order');
     _socket?.off('order_modified');
     _socket?.disconnect();

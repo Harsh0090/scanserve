@@ -13,11 +13,16 @@ import '../../../utils/apiConfig.dart';
 import '../../context/AuthContext.dart';
 import '../../components/menu_modal_route.dart';
 import '../../components/customer_details.dart';
+import '../../components/edit_log_box.dart';
+import '../../components/edit_served_order_modal.dart';
+import '../../components/dyno_settings_card.dart';
 import '../../../services/kot_print_service.dart';
 import '../../../utils/served_ticks.dart';
 import '../../../utils/pay_later_bill.dart';
 import '../../../services/auto_kot_print_service.dart';
 import '../../../utils/responsive.dart';
+import '../../../utils/order_edit_auth.dart';
+import '../../../services/live_socket.dart';
 
 class OrdersPage extends ConsumerStatefulWidget {
   const OrdersPage({super.key});
@@ -28,6 +33,48 @@ class OrdersPage extends ConsumerStatefulWidget {
 
 class _OrdersPageState extends ConsumerState<OrdersPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  // OWNER REQUEST 2026-12-05 (website orders page): only owner / superadmin /
+  // "Full financial access" managers can delete orders or change quantities.
+  bool get _canDeleteOrders => canDeleteOrders(ref.read(authProvider).user);
+  bool get _canEditQty => canEditOrderQty(ref.read(authProvider).user);
+
+  // Website: ✏️ on served & paid orders — owner / Full manager, PAID, not SPLIT.
+  bool _canEditServed(Map order) =>
+      _canEditQty &&
+      '${order['paymentStatus']}' == 'PAID' &&
+      '${order['paymentMethod']}' != 'SPLIT';
+
+  Widget _editServedButton(Map order, double fontSize) => Tooltip(
+        message: 'Edit order (quantity / payment mode)',
+        child: InkWell(
+          onTap: () => _openEditServed(order),
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(color: const Color(0xFFFDE68A)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text('✏️', style: TextStyle(fontSize: fontSize, height: 1)),
+          ),
+        ),
+      );
+
+  Future<void> _openEditServed(Map order) async {
+    final updated = await showEditServedOrderModal(context, order);
+    if (!mounted || updated == null || updated['_id'] == null) return;
+    final id = updated['_id'].toString();
+    List<dynamic> merge(List<dynamic> list) => [
+          for (final o in list)
+            (o is Map && o['_id']?.toString() == id) ? {...o, ...updated} : o,
+        ];
+    setState(() {
+      _servedOrders = merge(_servedOrders);
+      _orders = merge(_orders);
+    });
+  }
   List<dynamic> _orders = [];
   List<dynamic> _servedOrders = [];
   List<dynamic> _payLaterOrders = [];
@@ -236,6 +283,8 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
   final Set<String> _shownPromptKeys = {};
 
   IO.Socket? _socket;
+  SocketKeepAlive? _keepAlive;
+  StreamSubscription<LiveEvent>? _refetchSub;
 
   @override
   void initState() {
@@ -250,6 +299,8 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
 
   @override
   void dispose() {
+    _refetchSub?.cancel();
+    _keepAlive?.dispose();
     _socket?.disconnect();
     _socket?.dispose();
     for (var ctrl in _partialAmounts.values) {
@@ -291,11 +342,13 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
   }
 
   void _setupSocket(String restaurantId) {
-    _socket = IO.io(ApiConfig.baseUrl, <String, dynamic>{
-      'transports': ['websocket'],
-      'autoConnect': true,
-      'path': '/socket.io',
-      'auth': {'restaurantId': restaurantId},
+    _socket = IO.io(ApiConfig.baseUrl, liveSocketOptions(restaurantId));
+
+    // LIVE ORDERS FIX (website socketfix 2026-12-08): stay in the restaurant
+    // room, and reload orders after a reconnect / re-join / app resume.
+    _keepAlive = SocketKeepAlive(_socket!, label: 'orders');
+    _refetchSub ??= LiveEvents.on({LiveEvents.ordersRefetch}).listen((_) {
+      if (mounted) _fetchOrders();
     });
 
     _socket?.onConnect((_) {
@@ -1766,15 +1819,25 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
           const SnackBar(content: Text('Item removed')),
         );
       } else {
-        final res = await apiFetch(
-          '/api/orders/$orderId/update-item',
-          method: 'PATCH',
-          data: {
-            'lineId': item['_id'],
-            'quantity': _qtyOf(item) - r.qty,
-            'skipAutoPrint': true,
-          },
-        );
+        // quantity change: owner / Full manager must type their own password
+        final editPassword = await getEditPassword(context);
+        if (editPassword == null) return; // cancelled
+        dynamic res;
+        try {
+          res = await apiFetch(
+            '/api/orders/$orderId/update-item',
+            method: 'PATCH',
+            data: {
+              'lineId': item['_id'],
+              'quantity': _qtyOf(item) - r.qty,
+              'skipAutoPrint': true,
+              'editPassword': editPassword,
+            },
+          );
+        } catch (editErr) {
+          if (isEditPasswordError(editErr)) forgetEditPassword();
+          rethrow;
+        }
         if (!mounted) return;
         _applyOrderUpdate(orderId, res);
         setState(() {
@@ -1995,7 +2058,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                 ),
               ),
               // ✕: single-round item → whole line; multi-round → newest round only.
-              if (canRemove && (!r.isRound || r.isLast)) ...[
+              if (canRemove && (!r.isRound || (r.isLast && _canEditQty))) ...[
                 const SizedBox(width: 4),
                 InkWell(
                   onTap: () => _removeRound(order, item, r),
@@ -2181,6 +2244,10 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                 ],
               ),
             ),
+            if (_canEditServed(order)) ...[
+              _editServedButton(order, 13),
+              SizedBox(width: 8),
+            ],
             IconButton(
               icon: Icon(LucideIcons.printer, size: 16, color: const Color(0xFF16A34A)),
               onPressed: () => _printOrderBill(order),
@@ -2522,6 +2589,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                             ),
                           ),
                         ],
+                        if (_canDeleteOrders) ...[ // Operations-only managers cannot delete orders
                         SizedBox(width: 4),
                         InkWell(
                           onTap: () => _cancelOrder(order['_id'].toString()),
@@ -2535,11 +2603,15 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                             ),
                           ),
                         ),
+                        ],
                       ],
                     ),
                   ],
                 ),
                 SizedBox(height: 6),
+                // ZOMATO / SWIGGY (Dyno) badge + sync state with the partner app
+                if (order is Map && DynoOrderBadge.applies(order))
+                  DynoOrderBadge(order: order),
                 // Website: pickup and Pay Later cards are titled by customer name.
                 if (!isPayLaterOrder && !isPickup)
                   RichText(
@@ -2629,6 +2701,8 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                             _buildOrderItemRow(order, items[iIdx], isPayLaterOrder),
                             if (iIdx < items.length - 1) SizedBox(height: 6),
                           ],
+                        // WHO EDITED this order (saved by the server after the password check)
+                        if (order is Map) EditLogBox(editLog: order['editLog']),
                       ],
                     ),
                   ),
@@ -2952,6 +3026,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                         color: const Color(0xFF94A3B8),
                                       ),
                                     ),
+                                    if (_canDeleteOrders) ...[ // Operations-only managers cannot delete orders
                                     SizedBox(width: 6.w),
                                     InkWell(
                                       onTap: () => _cancelOrder(orderId),
@@ -2965,6 +3040,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                         ),
                                       ),
                                     ),
+                                    ],
                                   ],
                                 ),
                               ],
@@ -4528,6 +4604,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                               ),
                             ),
                           ),
+                          if (_canDeleteOrders) ...[ // Operations-only managers cannot delete orders
                           SizedBox(width: 4.w),
                           InkWell(
                             onTap: () => _cancelOrder(orderId),
@@ -4541,6 +4618,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                               ),
                             ),
                           ),
+                          ],
                         ],
                       ),
                     ],
@@ -4788,6 +4866,10 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                               ],
                             ),
                           ),
+                          if (_canEditServed(order)) ...[
+                            _editServedButton(order, 13.sp),
+                            SizedBox(width: 8.w),
+                          ],
                           IconButton(
                             icon: Icon(
                               LucideIcons.printer,
@@ -4989,6 +5071,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                             ),
                           ),
                         ),
+                        if (_canDeleteOrders) ...[ // Operations-only managers cannot delete orders
                         SizedBox(width: 8.w),
                         Expanded(
                           child: OutlinedButton(
@@ -5011,6 +5094,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                             ),
                           ),
                         ),
+                        ],
                       ],
                     ),
                   ],

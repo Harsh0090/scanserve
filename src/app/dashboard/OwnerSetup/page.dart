@@ -11,6 +11,11 @@ import '../../components/customer_details.dart';
 import '../../context/AuthContext.dart';
 import '../../../services/kot_print_service.dart';
 import '../../../utils/served_ticks.dart';
+import '../../../utils/responsive.dart';
+import '../../../services/live_socket.dart';
+import '../../../services/auto_kot_print_service.dart';
+import '../../components/kitchen_night_controls.dart';
+import 'dart:async';
 
 class OwnerSetupPage extends ConsumerStatefulWidget {
   const OwnerSetupPage({super.key});
@@ -18,7 +23,13 @@ class OwnerSetupPage extends ConsumerStatefulWidget {
   ConsumerState<OwnerSetupPage> createState() => _OwnerSetupPageState();
 }
 
-class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> {
+class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> with KitchenStatusMixin {
+  @override
+  String? get kitchenRestaurantId =>
+      AutoKotPrintManager.restaurantIdOf(ref.read(authProvider).user);
+  @override
+  String get kitchenDefaultClosedMessage =>
+      'Kitchen abhi band hai. Thodi der baad order karein.';
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   Map<String, List<dynamic>> _areas = {};
   List<String> _areaOrder = [];
@@ -45,11 +56,40 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> {
   String _discountType = 'NONE'; // 'NONE', 'PERCENTAGE', 'FIXED'
   String _discountValue = '';
 
+  StreamSubscription<LiveEvent>? _liveSub;
+  Timer? _liveDebounce;
+
   @override
   void initState() {
     super.initState();
     _fetchTables();
     _fetchAreaOrder();
+    initKitchenStatus();
+    // Website: refresh table colours / amounts on "orders_refetch" (reconnect,
+    // app resume, offline sync). Room events that change a table also refresh
+    // it, so the grid stays live without a manual reload.
+    _liveSub = LiveEvents.on({
+      LiveEvents.ordersRefetch,
+      'new_order',
+      'order_cancelled',
+      'table_cleared',
+      'order_status_changed',
+      'offline_order_queued',
+      'offline_queue_changed',
+    }).listen((_) {
+      _liveDebounce?.cancel();
+      _liveDebounce = Timer(const Duration(milliseconds: 800), () {
+        if (mounted) _fetchTables();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    disposeKitchenStatus();
+    _liveSub?.cancel();
+    _liveDebounce?.cancel();
+    super.dispose();
   }
 
   // Website: MenuModal is a full-screen overlay (fixed inset-0), not a drawer.
@@ -2111,6 +2151,15 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> {
                           ),
                         ],
                       ),
+                      // Website EditTableModal: say what will be removed
+                      if (currentCount - newCount > 0) ...[
+                        SizedBox(height: 16.h),
+                        Text(
+                          '${currentCount - newCount} vacant table(s) with the highest numbers will be removed',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.bold, color: Colors.red),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -2124,9 +2173,28 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r)),
                       padding: EdgeInsets.symmetric(vertical: 16.h),
                     ),
-                    onPressed: isSaving 
-                        ? null 
+                    onPressed: (isSaving || newCount == currentCount)
+                        ? null
                         : () async {
+                            final removing = currentCount - newCount;
+                            if (removing > 0) {
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (c) => AlertDialog(
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.r)),
+                                  content: Text('This will remove $removing vacant table(s) from $areaName. Continue?',
+                                      style: TextStyle(fontSize: 14.sp)),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Cancel', style: TextStyle(color: Colors.grey, fontSize: 12.sp))),
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(c, true),
+                                      child: Text('Continue', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 12.sp)),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (ok != true) return;
+                            }
                             setDialogState(() => isSaving = true);
                             try {
                               await apiFetch('/api/pos/update-sitting', method: 'POST', data: {
@@ -2166,7 +2234,7 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> {
                               context: context,
                               builder: (c) => AlertDialog(
                                 title: Text('Confirm Delete', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18.sp)),
-                                content: Text('Delete ALL blank tables in $areaName?', style: TextStyle(fontSize: 14.sp)),
+                                content: Text('Delete ALL vacant tables in $areaName?', style: TextStyle(fontSize: 14.sp)),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.r)),
                                 actions: [
                                   TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Cancel', style: TextStyle(color: Colors.grey, fontSize: 12.sp))),
@@ -2346,7 +2414,7 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> {
                 // Header
                 LayoutBuilder(
                   builder: (ctx, constraints) {
-                    final isMobile = MediaQuery.of(context).size.width < 768;
+                    final isMobile = !Responsive.useDesktopLayout(context);
                     return Wrap(
                       alignment: WrapAlignment.spaceBetween,
                       crossAxisAlignment: WrapCrossAlignment.center,
@@ -2361,6 +2429,15 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> {
                               Text('Table Management', style: TextStyle(fontSize: 28.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
                               Text('Monitor and manage your floor layout in real-time.', style: TextStyle(fontSize: 14.sp, color: Colors.grey, fontWeight: FontWeight.w500)),
                             ],
+                          ),
+                        ),
+                        // Customer QR orders ON/OFF (website header button)
+                        KitchenPill(
+                          open: kitchenOpen,
+                          saving: kitchenSaving,
+                          onToggle: () => toggleKitchen(
+                            onMsg: 'Kitchen ON: customers order kar sakte hain',
+                            offMsg: 'Kitchen OFF: customer orders band',
                           ),
                         ),
                         Wrap(

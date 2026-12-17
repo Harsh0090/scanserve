@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../context/AuthContext.dart';
 import '../../utils/responsive.dart';
+import '../../utils/page_permissions.dart';
 
 // Website palette (Sidebar.js)
 const Color _kNavy = Color(0xFF0F172A);
@@ -60,9 +61,19 @@ class _SidebarState extends ConsumerState<Sidebar> {
       "icon": LucideIcons.utensilsCrossed,
     },
     {
+      "name": "Offers",
+      "href": "/dashboard/offers",
+      "icon": LucideIcons.tag,
+    },
+    {
       "name": "Inventory",
       "href": "/dashboard/inventory",
       "icon": LucideIcons.package,
+    },
+    {
+      "name": "Games",
+      "href": "/dashboard/games",
+      "icon": LucideIcons.gamepad2,
     },
     {
       "name": "QR Print",
@@ -108,47 +119,33 @@ class _SidebarState extends ConsumerState<Sidebar> {
     // role, businessType, permissionLevel are at the top level.
     List<Map<String, dynamic>> filteredItems = [];
     final role = rawUser['role'] ?? 'owner';
-    final permissionLevel = rawUser['permissionLevel'] ?? 'FULL';
+
+    // Website Sidebar.js: the platform superadmin sees only the stats screen.
+    if (role == "superadmin") {
+      return [
+        {
+          "name": "Super Admin",
+          "href": "/dashboard/superadmin",
+          "icon": LucideIcons.barChart3,
+        },
+      ];
+    }
     final rawBusinessType = (rawUser['businessType'] ?? rawUser['type'] ?? 'RESTAURANT').toString().toUpperCase();
 
     // 1. Role-based filtering
     if (role == "owner") {
       filteredItems = List.from(_allNavItems);
-    } else if (role == "manager") {
-      if (permissionLevel == "LIMITED") {
-        filteredItems = _allNavItems
-            .where(
-              (item) => [
-                "Live Orders",
-                "Table Management",
-                "Expense Tracker",
-                "Menu Manager",
-                "Inventory",
-                "Payment Setup",
-                "Settings",
-                "Profile",
-              ].contains(item['name']),
-            )
-            .toList();
-      } else {
-        filteredItems = _allNavItems
-            .where(
-              (item) => [
-                "Live Orders",
-                "Table Management",
-                "Analytics",
-                "Item Sales",
-                "Expense Tracker",
-                "Menu Manager",
-                "Inventory",
-                "QR Print",
-                "Payment Setup",
-                "Settings",
-                "Profile",
-              ].contains(item['name']),
-            )
-            .toList();
+      // Website: Games only when Games Billing is on for this account.
+      if (rawUser['hasGames'] != true) {
+        filteredItems.removeWhere((item) => item['name'] == "Games");
       }
+    } else if (role == "manager") {
+      // Website Sidebar.js: managers get only their menu items (no Settings /
+      // Item Sales / Staff …). Same rules guard the routes (PagePermissionGuard).
+      final allowed = allowedDashboardPageNames(rawUser);
+      filteredItems = _allNavItems
+          .where((item) => allowed.contains(item['name']) || item['name'] == 'Profile')
+          .toList();
     }
 
     // 2. Business Type Filtering

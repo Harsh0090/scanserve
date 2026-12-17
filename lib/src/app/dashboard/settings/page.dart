@@ -7,6 +7,8 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../services/bluetooth_printer_service.dart';
 import '../../../services/kot_print_service.dart';
 import '../../context/AuthContext.dart';
+import '../../components/dyno_settings_card.dart';
+import '../../components/print_agent_settings.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -19,16 +21,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _liveOrderKOT = false;
   bool _autoPrintKOT = false;
   bool _autoPrintBill = false;
-  int? _selectedPrinterId;
 
   bool _isSavingLiveOrder = false;
   bool _isSavingAutoKOT = false;
   bool _isSavingAutoBill = false;
-  bool _isSavingPrinterId = false;
+  // HINDI KOT: kitchen slip prints in Hindi (backend makes Hindi item names)
+  bool _kotHindi = false;
+  bool _isSavingKotHindi = false;
 
-  bool _isDetectingPrinters = false;
-  List<Map<String, dynamic>> _availablePrinters = [];
-  String? _printerError;
 
   // Direct Bluetooth Thermal Printer state
   bool _isBtConnected = false;
@@ -69,10 +69,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _liveOrderKOT = data['liveOrderKOT'] == true;
         _autoPrintKOT = data['autoPrintKOT'] == true;
         _autoPrintBill = data['autoPrintBill'] == true;
-        if (data['printNodePrinterId'] != null) {
-          _selectedPrinterId = int.tryParse(data['printNodePrinterId'].toString());
-        }
+        _kotHindi = data['kotHindi'] == true || user['kotHindi'] == true;
       });
+    }
+  }
+
+  Future<void> _toggleKotHindi(bool val) async {
+    final previous = _kotHindi;
+    setState(() {
+      _kotHindi = val;
+      _isSavingKotHindi = true;
+    });
+    try {
+      await ref.read(kotPrintServiceProvider).updatePrinterSettings(kotHindi: val);
+      await ref.read(authProvider.notifier).loadSession();
+      if (mounted && val) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Hindi KOT ON. Hindi item names are being prepared (about 1 minute).'),
+            backgroundColor: Color(0xFFF97316),
+            duration: Duration(seconds: 4),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _kotHindi = previous);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to update: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingKotHindi = false);
     }
   }
 
@@ -184,69 +212,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       }
     } finally {
       if (mounted) setState(() => _isSavingAutoBill = false);
-    }
-  }
-
-  Future<void> _detectPrinters() async {
-    setState(() {
-      _isDetectingPrinters = true;
-      _printerError = null;
-    });
-
-    try {
-      final kotService = ref.read(kotPrintServiceProvider);
-      final printers = await kotService.getPrinters();
-      if (mounted) {
-        setState(() {
-          _availablePrinters = printers;
-          if (printers.isEmpty) {
-            _printerError = "No printers found. Ensure PrintNode client is running.";
-          }
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _printerError = "Failed to detect printers: $e";
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _isDetectingPrinters = false);
-    }
-  }
-
-  Future<void> _selectPrinter(int printerId) async {
-    final previous = _selectedPrinterId;
-    setState(() {
-      _selectedPrinterId = printerId;
-      _isSavingPrinterId = true;
-    });
-
-    try {
-      final kotService = ref.read(kotPrintServiceProvider);
-      await kotService.updatePrinterSettings(printNodePrinterId: printerId);
-      await ref.read(authProvider.notifier).loadSession();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Printer linked successfully'),
-            backgroundColor: Color(0xFF10B981),
-            duration: Duration(seconds: 2),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _selectedPrinterId = previous);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to link printer: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSavingPrinterId = false);
     }
   }
 
@@ -408,9 +373,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           _liveOrderKOT = data['liveOrderKOT'] == true;
           _autoPrintKOT = data['autoPrintKOT'] == true;
           _autoPrintBill = data['autoPrintBill'] == true;
-          if (data['printNodePrinterId'] != null) {
-            _selectedPrinterId = int.tryParse(data['printNodePrinterId'].toString());
-          }
+          _kotHindi = data['kotHindi'] == true || next.user!['kotHindi'] == true;
         });
       }
     });
@@ -530,6 +493,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         isLoading: _isSavingAutoBill,
                         onChanged: _toggleAutoPrintBill,
                       ),
+                      Divider(height: 1, color: Colors.grey.shade100),
+
+                      // TOGGLE 4: Hindi KOT (website 2026-12)
+                      _buildToggleTile(
+                        icon: LucideIcons.languages,
+                        iconColor: const Color(0xFFF97316),
+                        iconBg: const Color(0xFFFFF7ED),
+                        title: 'Print KOT in Hindi',
+                        subtitle: "Kitchen slip prints in Hindi (चीज़ बर्गर) — for staff who can't read English",
+                        value: _kotHindi,
+                        activeColor: const Color(0xFFF97316),
+                        isLoading: _isSavingKotHindi,
+                        onChanged: _toggleKotHindi,
+                      ),
                     ],
                   ),
                 ),
@@ -539,283 +516,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 _buildBluetoothPrinterCard(),
                 SizedBox(height: 28.h),
 
-                // PRINTER DETECTION SECTION
-                Container(
-                  padding: EdgeInsets.all(20.r),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24.r),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withAlpha(5),
-                        blurRadius: 16.r,
-                        offset: Offset(0, 4.h),
-                      ),
-                    ],
-                  ),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final isCompact = constraints.maxWidth < 480;
+                // PRINT AGENT + KITCHEN / COUNTER PRINTER + BILL LOGO (website agentprint)
+                const PrintAgentSettingsSection(),
+                SizedBox(height: 28.h),
 
-                      Widget printNodeHeaderInfo = Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: EdgeInsets.all(10.r),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEFF6FF),
-                              borderRadius: BorderRadius.circular(12.r),
-                            ),
-                            child: Icon(
-                              LucideIcons.printerCheck,
-                              color: const Color(0xFF2563EB),
-                              size: 20.sp,
-                            ),
-                          ),
-                          SizedBox(width: 12.w),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Printer Hardware Connection',
-                                  style: TextStyle(
-                                    fontSize: 15.sp,
-                                    fontWeight: FontWeight.w800,
-                                    color: const Color(0xFF0F172A),
-                                  ),
-                                ),
-                                SizedBox(height: 2.h),
-                                Text(
-                                  'Discover CPENSUS / PrintNode wireless & USB printers',
-                                  style: TextStyle(
-                                    fontSize: 11.sp,
-                                    color: const Color(0xFF64748B),
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      );
-
-                      Widget detectBtn = ElevatedButton.icon(
-                        onPressed: _isDetectingPrinters ? null : _detectPrinters,
-                        icon: _isDetectingPrinters
-                            ? SizedBox(
-                                width: 14.r,
-                                height: 14.r,
-                                child: const CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : Icon(LucideIcons.scan, size: 16.sp),
-                        label: Text(
-                          _isDetectingPrinters ? 'Detecting...' : 'Detect Printers',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12.sp,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
-                          foregroundColor: Colors.white,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 16.w,
-                            vertical: 11.h,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14.r),
-                          ),
-                        ),
-                      );
-
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (isCompact) ...[
-                            printNodeHeaderInfo,
-                            SizedBox(height: 12.h),
-                            SizedBox(
-                              width: double.infinity,
-                              child: detectBtn,
-                            ),
-                          ] else ...[
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(child: printNodeHeaderInfo),
-                                SizedBox(width: 12.w),
-                                detectBtn,
-                              ],
-                            ),
-                          ],
-                          SizedBox(height: 18.h),
-
-                          if (_printerError != null)
-                            Container(
-                              padding: EdgeInsets.all(12.r),
-                              margin: EdgeInsets.only(bottom: 16.h),
-                              decoration: BoxDecoration(
-                                color: Colors.amber.shade50,
-                                borderRadius: BorderRadius.circular(12.r),
-                                border: Border.all(color: Colors.amber.shade200),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Icon(
-                                    LucideIcons.info,
-                                    color: Colors.amber.shade800,
-                                    size: 18.sp,
-                                  ),
-                                  SizedBox(width: 10.w),
-                                  Expanded(
-                                    child: Text(
-                                      _printerError!,
-                                      style: TextStyle(
-                                        fontSize: 12.sp,
-                                        color: Colors.amber.shade900,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-
-                          if (_availablePrinters.isEmpty && !_isDetectingPrinters)
-                            Container(
-                              padding: EdgeInsets.symmetric(vertical: 20.h),
-                              alignment: Alignment.center,
-                              child: Column(
-                                children: [
-                                  Icon(
-                                    LucideIcons.hardDriveDownload,
-                                    color: Colors.grey.shade400,
-                                    size: 32.sp,
-                                  ),
-                                  SizedBox(height: 8.h),
-                                  Text(
-                                    'Tap "Detect Printers" to list active printers from backend',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 12.sp,
-                                      color: Colors.grey.shade600,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                          else ...[
-                            Text(
-                              'SELECT TARGET PRINTER',
-                              style: TextStyle(
-                                fontSize: 10.sp,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1,
-                                color: Colors.grey.shade500,
-                              ),
-                            ),
-                            SizedBox(height: 10.h),
-                            Wrap(
-                              spacing: 10.w,
-                              runSpacing: 10.h,
-                              children: _availablePrinters.map((p) {
-                                final pId = int.tryParse(p['id']?.toString() ?? '');
-                                final pName = p['name']?.toString() ?? 'Printer';
-                                final isSelected = pId != null && pId == _selectedPrinterId;
-
-                                return InkWell(
-                                  onTap: (pId != null && !_isSavingPrinterId)
-                                      ? () => _selectPrinter(pId)
-                                      : null,
-                                  borderRadius: BorderRadius.circular(16.r),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 200),
-                                    constraints: BoxConstraints(maxWidth: constraints.maxWidth),
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 14.w,
-                                      vertical: 12.h,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: isSelected
-                                          ? const Color(0xFFF0FDF4)
-                                          : const Color(0xFFF8FAFC),
-                                      borderRadius: BorderRadius.circular(16.r),
-                                      border: Border.all(
-                                        color: isSelected
-                                            ? const Color(0xFF10B981)
-                                            : Colors.grey.shade200,
-                                        width: isSelected ? 2 : 1,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          isSelected
-                                              ? LucideIcons.checkCircle
-                                              : LucideIcons.printer,
-                                          size: 18.sp,
-                                          color: isSelected
-                                              ? const Color(0xFF10B981)
-                                              : Colors.grey.shade600,
-                                        ),
-                                        SizedBox(width: 8.w),
-                                        Flexible(
-                                          child: Text(
-                                            pName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 13.sp,
-                                              fontWeight: isSelected
-                                                  ? FontWeight.w900
-                                                  : FontWeight.bold,
-                                              color: isSelected
-                                                  ? const Color(0xFF065F46)
-                                                  : const Color(0xFF1E293B),
-                                            ),
-                                          ),
-                                        ),
-                                        if (isSelected) ...[
-                                          SizedBox(width: 8.w),
-                                          Container(
-                                            padding: EdgeInsets.symmetric(
-                                              horizontal: 6.w,
-                                              vertical: 2.h,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFF10B981),
-                                              borderRadius: BorderRadius.circular(6.r),
-                                            ),
-                                            child: Text(
-                                              'ACTIVE',
-                                              style: TextStyle(
-                                                fontSize: 9.sp,
-                                                fontWeight: FontWeight.w900,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                          ],
-                        ],
-                      );
-                    },
-                  ),
-                ),
+                // ZOMATO / SWIGGY via Dyno APIs (owner only)
+                const DynoSettingsCard(),
               ],
             ),
           ),

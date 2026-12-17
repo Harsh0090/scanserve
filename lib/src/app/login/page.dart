@@ -103,7 +103,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
       if (mounted) {
         print("🚀 Redirecting to dashboard");
-        context.go('/dashboard/orders');
+        context.go(_homeFor(ref.read(authProvider).user));
       }
     } catch (e) {
       print("❌ Login Failed Error: $e");
@@ -117,12 +117,18 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     }
   }
 
+  /// Website login: superadmin lands on /dashboard/superadmin, others on orders.
+  String _homeFor(Map<String, dynamic>? user) {
+    final role = user?['role'] ?? (user?['data'] is Map ? user!['data']['role'] : null);
+    return role == 'superadmin' ? '/dashboard/superadmin' : '/dashboard/orders';
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
     if (authState.user != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) context.go('/dashboard/orders');
+        if (mounted) context.go(_homeFor(authState.user));
       });
     }
 
