@@ -394,6 +394,9 @@ class _MenuModalState extends ConsumerState<MenuModal> {
   /// shouldPrintKOT=false → place/save order silently (no KOT)
   Future<void> _handleSendOrder({bool shouldPrintKOT = true}) async {
     if (_isSubmitting) return;
+    // "View Only Orders" account: cannot create orders or add / edit items
+    // (the server refuses too, with 403 VIEW_ONLY_ORDERS).
+    if (blockIfViewOnly(context, ref.read(authProvider).user)) return;
 
     if (widget.onCartConfirmed != null) {
       if (_cart.isEmpty) {

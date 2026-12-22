@@ -9,6 +9,7 @@ import 'auto_kot_print_service.dart';
 import 'bluetooth_printer_service.dart';
 import 'kds_notification_filter.dart';
 import 'kot_print_service.dart';
+import 'alarm_pending_orders.dart';
 import 'order_alarm_service.dart';
 import 'print_dedupe.dart';
 
@@ -254,6 +255,13 @@ class FirebaseMessagingService {
       unawaited(_maybeAutoPrintKOT(order, isOrder ? 'NEW' : 'UPDATE'));
     }
 
+    // Already accepted/declined on another device (push arrived late, or
+    // the owner was faster on the website) → don't start ringing at all.
+    if (isOrder && newOrderAlreadyHandled(order)) {
+      log('🔕 FCM: Skipping ring — order $orderId already ${order?['status']}');
+      return;
+    }
+
     // KDS off for every (newly added) item → no notification, like the website.
     if ((isOrder || isReady || isUpdate) &&
         !KdsNotificationFilter.shouldNotify(order, isOrder ? 'NEW' : type)) {
@@ -365,6 +373,8 @@ class FirebaseMessagingService {
         body: pushBody ??
             (isOrder ? 'Tap Accept or Decline to respond.' : ''),
         type: resolvedType,
+        // Ringing stops when this status changes on any device.
+        status: order?['status']?.toString(),
       );
 
       log('✅ FCM: OrderAlarmService started for type=$resolvedType, orderId=${data['orderId']}');

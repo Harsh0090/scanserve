@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/apiClient.dart';
 import '../../../utils/responsive.dart';
+import '../../context/AuthContext.dart';
 
 class ManagerCreatePage extends ConsumerStatefulWidget {
   const ManagerCreatePage({super.key});
@@ -17,6 +18,10 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
   String _email = '';
   String _password = '';
   String _permissionLevel = 'LIMITED';
+  // "View Only Orders (Cannot Edit/Remove Items)" for the new manager
+  bool _viewOnlyOrders = false;
+  // branch id whose view-only switch is being saved
+  String _savingViewOnly = '';
   String _searchTerm = '';
 
   bool _isLoading = true;
@@ -72,6 +77,7 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
           'email': _email,
           'password': _password,
           'permissionLevel': _permissionLevel,
+          'viewOnlyOrders': _viewOnlyOrders,
         },
       );
 
@@ -85,6 +91,7 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
           setState(() {
             _email = '';
             _password = '';
+            _viewOnlyOrders = false;
           });
           _loadBranches();
           if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
@@ -103,6 +110,118 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
+  }
+
+  /// Only the owner (admin) sees and changes "View Only Orders".
+  bool get _isOwner {
+    final u = ref.read(authProvider).user;
+    final role = '${u?['role'] ?? ''}';
+    return role == 'owner' || role == 'superadmin';
+  }
+
+  bool _managerViewOnly(dynamic b) {
+    final m = b is Map ? b['manager'] : null;
+    return m is Map && m['viewOnlyOrders'] == true;
+  }
+
+  /// OWNER ONLY: PATCH /api/restaurants/:branchId/manager-permissions
+  Future<void> _toggleViewOnly(dynamic b, bool next) async {
+    final branchId = '${b['_id']}';
+    if (_savingViewOnly.isNotEmpty) return;
+    setState(() => _savingViewOnly = branchId);
+    try {
+      await apiFetch(
+        '/api/restaurants/$branchId/manager-permissions',
+        method: 'PATCH',
+        data: {'viewOnlyOrders': next},
+      );
+      if (!mounted) return;
+      setState(() {
+        _branches = _branches.map((x) {
+          if (x is Map && '${x['_id']}' == branchId && x['manager'] is Map) {
+            return {
+              ...x,
+              'manager': {...(x['manager'] as Map), 'viewOnlyOrders': next},
+            };
+          }
+          return x;
+        }).toList();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            next ? 'View only orders: ON' : 'View only orders: OFF',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update permission: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingViewOnly = '');
+    }
+  }
+
+  Widget _viewOnlyRow({
+    required bool on,
+    required ValueChanged<bool>? onChanged,
+    bool busy = false,
+    bool withHint = false,
+  }) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(12.r),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'View Only Orders (Cannot Edit/Remove Items)',
+                  style: TextStyle(
+                    fontSize: 11.sp,
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF0F172A),
+                  ),
+                ),
+                if (withHint) ...[
+                  SizedBox(height: 2.h),
+                  Text(
+                    'Can accept, update status and take payment, but cannot create orders or add, edit or remove items.',
+                    style: TextStyle(fontSize: 9.sp, color: Colors.grey),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          SizedBox(width: 8.w),
+          busy
+              ? SizedBox(
+                  width: 20.r,
+                  height: 20.r,
+                  child: const CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFFFF4D00),
+                  ),
+                )
+              : Switch(
+                  value: on,
+                  onChanged: onChanged,
+                  activeThumbColor: Colors.white,
+                  activeTrackColor: const Color(0xFFFF4D00),
+                ),
+        ],
+      ),
+    );
   }
 
   Future<void> _removeManager(String branchId) async {
@@ -348,7 +467,7 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                             gridDelegate:
                                 SliverGridDelegateWithMaxCrossAxisExtent(
                                   maxCrossAxisExtent: 400.w,
-                                  mainAxisExtent: 220.h,
+                                  mainAxisExtent: _isOwner ? 290.h : 220.h,
                                   crossAxisSpacing: 16.w,
                                   mainAxisSpacing: 16.h,
                                 ),
@@ -440,6 +559,18 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                                         ),
                                       ],
                                     ),
+                                    if (_isOwner) ...[
+                                      SizedBox(height: 12.h),
+                                      hasManager
+                                          ? _viewOnlyRow(
+                                              on: _managerViewOnly(b),
+                                              busy: _savingViewOnly ==
+                                                  '${b['_id']}',
+                                              onChanged: (v) =>
+                                                  _toggleViewOnly(b, v),
+                                            )
+                                          : SizedBox(height: 58.h),
+                                    ],
                                     SizedBox(height: 16.h),
                                     Container(
                                       padding: EdgeInsets.symmetric(
@@ -786,6 +917,14 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                     ),
                   ],
                 ),
+                if (_isOwner) ...[
+                  SizedBox(height: 24.h),
+                  _viewOnlyRow(
+                    on: _viewOnlyOrders,
+                    withHint: true,
+                    onChanged: (v) => setState(() => _viewOnlyOrders = v),
+                  ),
+                ],
                 SizedBox(height: 32.h),
 
                 ElevatedButton.icon(

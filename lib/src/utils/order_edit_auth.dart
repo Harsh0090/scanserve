@@ -16,8 +16,45 @@ DateTime? _cachedAt;
 String _role(Map<String, dynamic>? user) => '${user?['role'] ?? ''}';
 String _level(Map<String, dynamic>? user) => '${user?['permissionLevel'] ?? ''}';
 
-/// Owner, superadmin or a "Full financial access" manager.
+/// "View Only Orders (Cannot Edit/Remove Items)" — the owner turns it on for a
+/// manager in Staff Manager. Such a user can still accept / decline, move the
+/// status and take payment, but cannot create orders or add / change / remove
+/// items. Owner and superadmin are never view-only. The server enforces it too
+/// (403 with code VIEW_ONLY_ORDERS).
+bool isViewOnlyOrders(Map<String, dynamic>? user) {
+  // the session map is sometimes the raw /api/auth/me answer ({data: {...}})
+  final inner = user?['data'];
+  final u = (user?['role'] == null && inner is Map<String, dynamic>) ? inner : user;
+  final role = _role(u);
+  if (role == 'owner' || role == 'superadmin') return false;
+  final v = u?['viewOnlyOrders'];
+  return v == true || v == 'true';
+}
+
+const String viewOnlyOrdersMessage =
+    'Your account is view-only for orders. Ask the owner to make changes.';
+
+/// The server refused because this account is view-only for orders.
+bool isViewOnlyOrdersError(Object err) =>
+    err is ApiException && err.code == 'VIEW_ONLY_ORDERS';
+
+/// Shows the view-only message; returns true when [user] is view-only (so the
+/// caller stops).
+bool blockIfViewOnly(BuildContext context, Map<String, dynamic>? user) {
+  if (!isViewOnlyOrders(user)) return false;
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    const SnackBar(content: Text(viewOnlyOrdersMessage)),
+  );
+  return true;
+}
+
+/// Owner, superadmin or a "Full financial access" manager (never a view-only one).
 bool canEditOrderQty(Map<String, dynamic>? user) {
+  if (isViewOnlyOrders(user)) return false;
+  return _canFull(user);
+}
+
+bool _canFull(Map<String, dynamic>? user) {
   final role = _role(user);
   return role == 'owner' ||
       role == 'superadmin' ||
@@ -26,7 +63,7 @@ bool canEditOrderQty(Map<String, dynamic>? user) {
 
 /// Same rule as the website's `canDeleteOrders` (orders page, 2026-12-05) and
 /// the backend's `noLimitedDelete` on PATCH /api/admin/orders/:id/cancel.
-bool canDeleteOrders(Map<String, dynamic>? user) => canEditOrderQty(user);
+bool canDeleteOrders(Map<String, dynamic>? user) => _canFull(user);
 
 void forgetEditPassword() {
   _cachedPwd = null;

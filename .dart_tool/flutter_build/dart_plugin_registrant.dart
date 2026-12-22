@@ -6,16 +6,19 @@
 // @dart = 3.11
 
 import 'dart:io'; // flutter_ignore: dart_io_import.
+import 'package:android_file_picker/android_file_picker.dart' as android_file_picker;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart' as flutter_local_notifications;
 import 'package:image_picker_android/image_picker_android.dart' as image_picker_android;
 import 'package:path_provider_android/path_provider_android.dart' as path_provider_android;
 import 'package:shared_preferences_android/shared_preferences_android.dart' as shared_preferences_android;
 import 'package:url_launcher_android/url_launcher_android.dart' as url_launcher_android;
+import 'package:file_picker_darwin/file_picker_darwin.dart' as file_picker_darwin;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart' as flutter_local_notifications;
 import 'package:image_picker_ios/image_picker_ios.dart' as image_picker_ios;
 import 'package:path_provider_foundation/path_provider_foundation.dart' as path_provider_foundation;
 import 'package:shared_preferences_foundation/shared_preferences_foundation.dart' as shared_preferences_foundation;
 import 'package:url_launcher_ios/url_launcher_ios.dart' as url_launcher_ios;
+import 'package:file_picker_linux/file_picker_linux.dart' as file_picker_linux;
 import 'package:file_selector_linux/file_selector_linux.dart' as file_selector_linux;
 import 'package:flutter_local_notifications_linux/flutter_local_notifications_linux.dart' as flutter_local_notifications_linux;
 import 'package:image_picker_linux/image_picker_linux.dart' as image_picker_linux;
@@ -23,6 +26,7 @@ import 'package:path_provider_linux/path_provider_linux.dart' as path_provider_l
 import 'package:share_plus/share_plus.dart' as share_plus;
 import 'package:shared_preferences_linux/shared_preferences_linux.dart' as shared_preferences_linux;
 import 'package:url_launcher_linux/url_launcher_linux.dart' as url_launcher_linux;
+import 'package:file_picker_darwin/file_picker_darwin.dart' as file_picker_darwin;
 import 'package:file_selector_macos/file_selector_macos.dart' as file_selector_macos;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart' as flutter_local_notifications;
 import 'package:image_picker_macos/image_picker_macos.dart' as image_picker_macos;
@@ -35,7 +39,9 @@ import 'package:image_picker_windows/image_picker_windows.dart' as image_picker_
 import 'package:path_provider_windows/path_provider_windows.dart' as path_provider_windows;
 import 'package:share_plus/share_plus.dart' as share_plus;
 import 'package:shared_preferences_windows/shared_preferences_windows.dart' as shared_preferences_windows;
+import 'package:speech_to_text_windows/speech_to_text_windows.dart' as speech_to_text_windows;
 import 'package:url_launcher_windows/url_launcher_windows.dart' as url_launcher_windows;
+import 'package:windows_file_picker/windows_file_picker.dart' as windows_file_picker;
 
 @pragma('vm:entry-point')
 class _PluginRegistrant {
@@ -43,6 +49,15 @@ class _PluginRegistrant {
   @pragma('vm:entry-point')
   static void register() {
     if (Platform.isAndroid) {
+      try {
+        android_file_picker.FilePickerAndroid.registerWith();
+      } catch (err) {
+        print(
+          '`android_file_picker` threw an error: $err. '
+          'The app may not function as expected until you remove this plugin from pubspec.yaml'
+        );
+      }
+
       try {
         flutter_local_notifications.AndroidFlutterLocalNotificationsPlugin.registerWith();
       } catch (err) {
@@ -90,6 +105,15 @@ class _PluginRegistrant {
 
     } else if (Platform.isIOS) {
       try {
+        file_picker_darwin.FilePickerDarwin.registerWith();
+      } catch (err) {
+        print(
+          '`file_picker_darwin` threw an error: $err. '
+          'The app may not function as expected until you remove this plugin from pubspec.yaml'
+        );
+      }
+
+      try {
         flutter_local_notifications.IOSFlutterLocalNotificationsPlugin.registerWith();
       } catch (err) {
         print(
@@ -135,6 +159,15 @@ class _PluginRegistrant {
       }
 
     } else if (Platform.isLinux) {
+      try {
+        file_picker_linux.FilePickerLinux.registerWith();
+      } catch (err) {
+        print(
+          '`file_picker_linux` threw an error: $err. '
+          'The app may not function as expected until you remove this plugin from pubspec.yaml'
+        );
+      }
+
       try {
         file_selector_linux.FileSelectorLinux.registerWith();
       } catch (err) {
@@ -199,6 +232,15 @@ class _PluginRegistrant {
       }
 
     } else if (Platform.isMacOS) {
+      try {
+        file_picker_darwin.FilePickerDarwin.registerWith();
+      } catch (err) {
+        print(
+          '`file_picker_darwin` threw an error: $err. '
+          'The app may not function as expected until you remove this plugin from pubspec.yaml'
+        );
+      }
+
       try {
         file_selector_macos.FileSelectorMacOS.registerWith();
       } catch (err) {
@@ -309,10 +351,28 @@ class _PluginRegistrant {
       }
 
       try {
+        speech_to_text_windows.SpeechToTextWindows.registerWith();
+      } catch (err) {
+        print(
+          '`speech_to_text_windows` threw an error: $err. '
+          'The app may not function as expected until you remove this plugin from pubspec.yaml'
+        );
+      }
+
+      try {
         url_launcher_windows.UrlLauncherWindows.registerWith();
       } catch (err) {
         print(
           '`url_launcher_windows` threw an error: $err. '
+          'The app may not function as expected until you remove this plugin from pubspec.yaml'
+        );
+      }
+
+      try {
+        windows_file_picker.FilePickerWindows.registerWith();
+      } catch (err) {
+        print(
+          '`windows_file_picker` threw an error: $err. '
           'The app may not function as expected until you remove this plugin from pubspec.yaml'
         );
       }

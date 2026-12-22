@@ -23,6 +23,7 @@ import '../../../services/auto_kot_print_service.dart';
 import '../../../utils/responsive.dart';
 import '../../../utils/order_edit_auth.dart';
 import '../../../services/live_socket.dart';
+import '../../components/voice_order_button.dart';
 
 class OrdersPage extends ConsumerStatefulWidget {
   const OrdersPage({super.key});
@@ -38,6 +39,9 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
   // "Full financial access" managers can delete orders or change quantities.
   bool get _canDeleteOrders => canDeleteOrders(ref.read(authProvider).user);
   bool get _canEditQty => canEditOrderQty(ref.read(authProvider).user);
+  // "View Only Orders" (owner turns it on in Staff Manager): no create / add /
+  // edit / remove items. Accept, status and payment still work.
+  bool get _viewOnly => isViewOnlyOrders(ref.read(authProvider).user);
 
   // Website: ✏️ on served & paid orders — owner / Full manager, PAID, not SPLIT.
   bool _canEditServed(Map order) =>
@@ -342,7 +346,15 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
   }
 
   void _setupSocket(String restaurantId) {
-    _socket = IO.io(ApiConfig.baseUrl, liveSocketOptions(restaurantId));
+    // forceNew: every Live Orders page gets its OWN connection. Without it
+    // socket_io_client hands a new page the cached socket of the page being
+    // closed (e.g. Dashboard pill → drawer "Live Orders"), whose dispose()
+    // then disconnects it and clears its listeners: the screen stops getting
+    // new / cancelled / status events until a manual refresh.
+    _socket = IO.io(
+      ApiConfig.baseUrl,
+      liveSocketOptions(restaurantId, forceNew: true),
+    );
 
     // LIVE ORDERS FIX (website socketfix 2026-12-08): stay in the restaurant
     // room, and reload orders after a reconnect / re-join / app resume.
@@ -593,6 +605,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
 
   // Website: MenuModal is a full-screen overlay (fixed inset-0), not a drawer.
   void _openMenuModal() {
+    if (blockIfViewOnly(context, ref.read(authProvider).user)) return;
     showMenuModalFullScreen(
       context,
       sendAppendOrder: _appendTarget,
@@ -2058,7 +2071,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                 ),
               ),
               // ✕: single-round item → whole line; multi-round → newest round only.
-              if (canRemove && (!r.isRound || (r.isLast && _canEditQty))) ...[
+              if (!_viewOnly && canRemove && (!r.isRound || (r.isLast && _canEditQty))) ...[
                 const SizedBox(width: 4),
                 InkWell(
                   onTap: () => _removeRound(order, item, r),
@@ -2512,13 +2525,18 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    // Badges wrap to a 2nd line on narrow cards instead of
+                    // overflowing into the user / shift / delete icons.
+                    Expanded(
+                      child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         _buildStatusBadge(status),
                         if (isPayLaterOrder) ...[
-                          SizedBox(width: 6),
                           Container(
                             padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
@@ -2537,7 +2555,6 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                           ),
                         ],
                         if (isPickup && !isFullyServed) ...[
-                          SizedBox(width: 6),
                           Container(
                             padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
@@ -2557,7 +2574,10 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                         ],
                       ],
                     ),
+                    ),
+                    SizedBox(width: 4),
                     Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         InkWell(
                           onTap: () => setState(() => _viewDetails = order),
@@ -2707,7 +2727,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                     ),
                   ),
                 ),
-                if (!isFullyServed && !isPayLaterOrder && !isReady && _activeFilter != 'SERVED') ...[
+                if (!_viewOnly && !isFullyServed && !isPayLaterOrder && !isReady && _activeFilter != 'SERVED') ...[
                   SizedBox(height: 4),
                   CustomPaint(
                     painter: DashedRectPainter(
@@ -3461,6 +3481,8 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
     final rawUser = authState.user;
     final rawUserData = (rawUser != null && rawUser['data'] is Map) ? rawUser['data'] : (rawUser ?? {});
     final bool isFoodTruck = (rawUserData['businessType'] ?? rawUser?['businessType'] ?? '') == 'FOOD_TRUCK';
+    final String? voiceRestaurantId =
+        (rawUserData['restaurantId'] ?? rawUser?['restaurantId'])?.toString();
 
     // Reactive: If user just loaded, initialize data
     if (authState.user != null && _socket == null && !_isLoading) {
@@ -3670,7 +3692,14 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                     ),
                                   ),
                                 ),
-                                if (isFoodTruck) ...[
+                                if (isFoodTruck && !_viewOnly) ...[
+                                  // Website: <VoiceOrderButton> next to Create Order
+                                  SizedBox(width: 8.w),
+                                  VoiceOrderButton(
+                                    restaurantId: voiceRestaurantId,
+                                    onOrderPlaced: _fetchOrders,
+                                    compact: true,
+                                  ),
                                   SizedBox(width: 8.w),
                                   ElevatedButton.icon(
                                     onPressed: () {
@@ -3818,7 +3847,13 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                     ),
                                   ),
                                 ),
-                                if (isFoodTruck) ...[
+                                if (isFoodTruck && !_viewOnly) ...[
+                                  // Website: <VoiceOrderButton> next to Create Order
+                                  SizedBox(width: 12.w),
+                                  VoiceOrderButton(
+                                    restaurantId: voiceRestaurantId,
+                                    onOrderPlaced: _fetchOrders,
+                                  ),
                                   SizedBox(width: 12.w),
                                   ElevatedButton.icon(
                                     onPressed: () {
@@ -4379,7 +4414,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                 color: const Color(0xFF94A3B8),
               ),
             ),
-            if (canRemove) ...[
+            if (!_viewOnly && canRemove) ...[
               SizedBox(width: 6.w),
               InkWell(
                 onTap: () {
@@ -4683,7 +4718,7 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                     ),
                   ),
                   // Add Items button (hidden when served/paid)
-                  if (!isServed && !isPaid) ...[
+                  if (!_viewOnly && !isServed && !isPaid) ...[
                     SizedBox(height: 8.h),
                     CustomPaint(
                       painter: DashedRectPainter(

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer';
 import '../utils/apiClient.dart';
+import 'alarm_pending_orders.dart' show liveOrdersFrom;
 
 /// Decides whether an order push should ring, based on each item's KDS
 /// toggle (Menu Manager → "KDS On" / "No KDS", stored as `skipKitchen`).
@@ -75,8 +76,12 @@ class KdsNotificationFilter {
       await initCookies();
       final res = await apiFetch('/api/admin/orders/live')
           .timeout(const Duration(seconds: 5));
-      final orders = res is Map ? res['orders'] : null;
-      if (orders is! List) return null;
+      // The live endpoint answers a bare list (verified against the live
+      // server 2026-12-21); older builds wrapped it as {count, orders}.
+      // Reading only res['orders'] made this always null, which silently
+      // disabled the KDS ring filter and the push-driven auto-KOT.
+      final orders = liveOrdersFrom(res);
+      if (orders == null) return null;
       return orders.cast<dynamic>().firstWhere(
             (o) => o is Map && o['_id']?.toString() == orderId,
             orElse: () => null,

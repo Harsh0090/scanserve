@@ -9,6 +9,7 @@ import 'package:dio/dio.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../utils/responsive.dart';
 import '../../components/kitchen_night_controls.dart';
+import '../../components/menu_upload_modal.dart';
 import '../../../services/auto_kot_print_service.dart';
 
 class MenuPage extends ConsumerStatefulWidget {
@@ -157,6 +158,8 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
       }
     } catch (e) {
       debugPrint("Upload status check failed: $e");
+      // Website: setUploadStatusLoaded(true) in `finally`.
+      if (mounted) setState(() => _uploadStatusLoaded = true);
     }
   }
 
@@ -1077,15 +1080,7 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
                               OutlinedButton.icon(
                                 onPressed: (_uploadUsed || !_uploadStatusLoaded)
                                     ? null
-                                    : () {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          const SnackBar(
-                                            content: Text(
-                                              'PDF Menu Upload is available via the Web Dashboard',
-                                            ),
-                                          ),
-                                        );
-                                      },
+                                    : _openMenuUpload,
                                 icon: Icon(LucideIcons.upload, size: 14.sp),
                                 label: Text(
                                   _uploadUsed ? 'PDF Upload Already Used' : 'Upload PDF Menu',
@@ -1146,6 +1141,7 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
                         padding: EdgeInsets.only(top: 14.h),
                         child: _buildSearchBar(),
                       ),
+                    if (isMobile) _buildMobilePdfUpload(),
                   ],
                 );
               },
@@ -2893,6 +2889,100 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
           ),
         ),
       ),
+    );
+  }
+
+  /// Website MenuUploadModal: PDF → AI extraction → review → save.
+  void _openMenuUpload() {
+    final user = ref.read(authProvider).user;
+    if (user == null) return;
+    showMenuUploadModal(
+      context,
+      baseType: _getBaseUrl(user),
+      onSuccess: () {
+        _loadMenu();
+        _checkUploadStatus();
+      },
+    );
+  }
+
+  /// Mobile copy of the website header's "or" divider + dashed
+  /// "Upload PDF Menu" button (shown on every screen size there).
+  Widget _buildMobilePdfUpload() {
+    final disabled = _uploadUsed || !_uploadStatusLoaded;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: 8.h),
+          child: Row(
+            children: [
+              Expanded(child: Divider(color: Colors.grey.shade200)),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12.w),
+                child: Text(
+                  'OR',
+                  style: TextStyle(
+                    fontSize: 9.sp,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.grey.shade400,
+                    letterSpacing: 2,
+                  ),
+                ),
+              ),
+              Expanded(child: Divider(color: Colors.grey.shade200)),
+            ],
+          ),
+        ),
+        InkWell(
+          onTap: disabled ? null : _openMenuUpload,
+          borderRadius: BorderRadius.circular(32.r),
+          child: Container(
+            padding: EdgeInsets.symmetric(vertical: 14.h),
+            decoration: BoxDecoration(
+              color: _uploadUsed ? const Color(0xFFF8FAFC) : null,
+              borderRadius: BorderRadius.circular(32.r),
+              border: Border.all(
+                color: _uploadUsed ? Colors.grey.shade100 : Colors.grey.shade300,
+                width: 2,
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  LucideIcons.upload,
+                  size: 14.sp,
+                  color: _uploadUsed ? Colors.grey.shade300 : Colors.grey,
+                ),
+                SizedBox(width: 8.w),
+                Text(
+                  _uploadUsed ? 'PDF UPLOAD ALREADY USED' : 'UPLOAD PDF MENU',
+                  style: TextStyle(
+                    fontSize: 10.sp,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.5,
+                    color: _uploadUsed ? Colors.grey.shade300 : Colors.grey,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_uploadUsed)
+          Padding(
+            padding: EdgeInsets.only(top: 6.h),
+            child: Text(
+              'One-time feature · Already activated',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10.sp,
+                fontWeight: FontWeight.w700,
+                color: Colors.grey.shade400,
+              ),
+            ),
+          ),
+      ],
     );
   }
 

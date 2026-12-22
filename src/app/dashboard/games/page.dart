@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../services/live_socket.dart';
 import '../../../utils/apiClient.dart';
 import '../../../utils/games_logic.dart';
+import '../../../utils/order_edit_auth.dart';
 import '../../components/menu_modal_route.dart';
 import '../../context/AuthContext.dart';
 
@@ -130,13 +131,17 @@ class GamesPage extends ConsumerWidget {
         ),
       );
     }
-    return _GamesBody(role: '${u['role'] ?? ''}');
+    return _GamesBody(
+      role: '${u['role'] ?? ''}',
+      viewOnly: isViewOnlyOrders(u),
+    );
   }
 }
 
 class _GamesBody extends StatefulWidget {
   final String role;
-  const _GamesBody({required this.role});
+  final bool viewOnly;
+  const _GamesBody({required this.role, this.viewOnly = false});
 
   @override
   State<_GamesBody> createState() => _GamesBodyState();
@@ -285,7 +290,19 @@ class _GamesBodyState extends State<_GamesBody> with WidgetsBindingObserver {
     }
   }
 
+  // "View Only Orders" (owner turns it on in Staff Manager): no food add / remove.
+  bool get _viewOnly => widget.viewOnly;
+
+  bool _blockViewOnly() {
+    if (!_viewOnly) return false;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text(viewOnlyOrdersMessage)),
+    );
+    return true;
+  }
+
   void _openFoodPicker(Map<String, dynamic> session) {
+    if (_blockViewOnly()) return;
     showMenuModalFullScreen(
       context,
       onCartConfirmed: (cart) => _onFoodCart(session, cart),
@@ -346,6 +363,7 @@ class _GamesBodyState extends State<_GamesBody> with WidgetsBindingObserver {
 
   /// ✕ on a food chip: also remove that item from the Live Orders order.
   Future<void> _removeFoodItem(Map<String, dynamic> session, int index) async {
+    if (_blockViewOnly()) return;
     final food = (session['foodItems'] as List?) ?? const [];
     if (index >= food.length) return;
     final fi = food[index] as Map;
@@ -741,7 +759,7 @@ class _GamesBodyState extends State<_GamesBody> with WidgetsBindingObserver {
                               Text('${food[i]['name']} ×${food[i]['qty']}',
                                   style: TextStyle(
                                       fontSize: 10.sp, fontWeight: FontWeight.bold, color: const Color(0xFF64748B))),
-                              InkWell(
+                              if (!_viewOnly) InkWell(
                                 onTap: () => _removeFoodItem(s, i),
                                 customBorder: const CircleBorder(),
                                 child: Tooltip(
@@ -767,7 +785,7 @@ class _GamesBodyState extends State<_GamesBody> with WidgetsBindingObserver {
           SizedBox(height: 10.h),
           Row(
             children: [
-              _pillButton(
+              if (!_viewOnly) _pillButton(
                 icon: LucideIcons.utensilsCrossed,
                 label: foodCount > 0 ? 'Food ($foodCount)' : '+ Food',
                 bg: const Color(0xFFFFF7ED),

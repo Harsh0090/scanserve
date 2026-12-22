@@ -6,6 +6,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:dio/dio.dart';
 import 'dart:math' as math;
 import '../../../utils/apiClient.dart';
+import '../../../utils/order_edit_auth.dart';
 import '../../components/menu_modal_route.dart';
 import '../../components/customer_details.dart';
 import '../../context/AuthContext.dart';
@@ -93,7 +94,11 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> with KitchenSta
   }
 
   // Website: MenuModal is a full-screen overlay (fixed inset-0), not a drawer.
+  // "View Only Orders" (owner turns it on in Staff Manager): no create / add items.
+  bool get _viewOnly => isViewOnlyOrders(ref.read(authProvider).user);
+
   void _openMenuModal({bool isPickup = false}) {
+    if (blockIfViewOnly(context, ref.read(authProvider).user)) return;
     final table = _selectedTable;
     showMenuModalFullScreen(
       context,
@@ -2497,7 +2502,7 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> with KitchenSta
                                   ),
                               ],
                             ),
-                            ElevatedButton.icon(
+                            if (!_viewOnly) ElevatedButton.icon(
                               onPressed: () {
                                 setState(() {
                                   _selectedTable = null;
@@ -2732,7 +2737,7 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> with KitchenSta
                                     right: 8.w,
                                     child: Column(
                                       children: [
-                                        _buildActionBtn(
+                                        if (!_viewOnly) _buildActionBtn(
                                           LucideIcons.plus,
                                           Colors.green,
                                           () {

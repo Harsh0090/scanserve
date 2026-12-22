@@ -21,6 +21,36 @@ void main() {
     });
   });
 
+  group('View Only Orders (owner toggle in Staff Manager)', () {
+    test('manager with viewOnlyOrders is view-only, even with FULL access', () {
+      final m = {'role': 'manager', 'permissionLevel': 'FULL', 'viewOnlyOrders': true};
+      expect(isViewOnlyOrders(m), isTrue);
+      expect(canEditOrderQty(m), isFalse);
+    });
+    test('view-only does not take away delete (FULL) — order workflow stays', () {
+      expect(canDeleteOrders({'role': 'manager', 'permissionLevel': 'FULL', 'viewOnlyOrders': true}), isTrue);
+      expect(canDeleteOrders({'role': 'manager', 'permissionLevel': 'LIMITED', 'viewOnlyOrders': true}), isFalse);
+    });
+    test('owner / superadmin are never view-only', () {
+      expect(isViewOnlyOrders({'role': 'owner', 'viewOnlyOrders': true}), isFalse);
+      expect(isViewOnlyOrders({'role': 'superadmin', 'viewOnlyOrders': true}), isFalse);
+      expect(canEditOrderQty({'role': 'owner', 'viewOnlyOrders': true}), isTrue);
+    });
+    test('off / missing / null user', () {
+      expect(isViewOnlyOrders({'role': 'manager', 'viewOnlyOrders': false}), isFalse);
+      expect(isViewOnlyOrders({'role': 'manager'}), isFalse);
+      expect(isViewOnlyOrders(null), isFalse);
+      expect(canEditOrderQty({'role': 'manager', 'permissionLevel': 'FULL', 'viewOnlyOrders': false}), isTrue);
+    });
+    test('reads a /api/auth/me map nested under data', () {
+      expect(isViewOnlyOrders({'success': true, 'data': {'role': 'manager', 'viewOnlyOrders': true}}), isTrue);
+    });
+    test('server 403 code is recognised', () {
+      expect(isViewOnlyOrdersError(ApiException('x', code: 'VIEW_ONLY_ORDERS', status: 403)), isTrue);
+      expect(isViewOnlyOrdersError(ApiException('x', code: 'EDIT_PASSWORD_WRONG')), isFalse);
+    });
+  });
+
   group('isEditPasswordError', () {
     test('matches server codes', () {
       expect(isEditPasswordError(ApiException('x', code: 'EDIT_PASSWORD_WRONG')), isTrue);

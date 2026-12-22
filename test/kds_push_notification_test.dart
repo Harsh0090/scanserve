@@ -119,4 +119,28 @@ void main() {
       expect(await push('NEW'), isTrue);
     });
   });
+
+  group('live list shape + handled elsewhere', () {
+    test('bare-list live response (real server shape) is read', () async {
+      liveOrders = [
+        {'_id': 'o1', 'status': 'NEW', 'items': [item('Coke', skip: true)]},
+      ];
+      // all KDS off → filtered, proving the order was found in the list
+      expect(await push('NEW'), isFalse);
+    });
+
+    test('NEW push for an order already ACCEPTED elsewhere → no alarm', () async {
+      liveOrders = [
+        {'_id': 'o1', 'status': 'ACCEPTED', 'items': [item('Paneer')]},
+      ];
+      expect(await push('NEW'), isFalse);
+    });
+
+    test('quick-mode order created as PREPARING still rings', () async {
+      liveOrders = [
+        {'_id': 'o1', 'status': 'PREPARING', 'items': [item('Paneer')]},
+      ];
+      expect(await push('NEW'), isTrue);
+    });
+  });
 }
