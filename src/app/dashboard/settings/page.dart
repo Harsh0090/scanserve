@@ -907,18 +907,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               SizedBox(height: 16.h),
 
               // Paper Size Selector
+              // (phones: label on its own line so the two chips stay side by side)
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 10.w,
                 runSpacing: 8.h,
                 children: [
-                  Text(
+                  SizedBox(
+                    width: MediaQuery.sizeOf(context).width < 600 ? double.infinity : null,
+                    child: Text(
                     'Paper Roll Width:',
                     style: TextStyle(
                       fontSize: 12.sp,
                       fontWeight: FontWeight.bold,
                       color: const Color(0xFF334155),
                     ),
+                  ),
                   ),
                   ChoiceChip(
                     label: Text('58mm (CPENSUS)', style: TextStyle(fontSize: 11.sp, fontWeight: FontWeight.w600)),

@@ -422,23 +422,24 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
               // Stat Cards
               LayoutBuilder(
                 builder: (ctx, constraints) {
-                  final crossAxisCount = constraints.maxWidth < 550
-                      ? 1
-                      : constraints.maxWidth < 950
-                      ? 2
-                      : 4;
+                  // Phones: 2 compact cards per row (was 1 full-width card
+                  // per number, which filled the whole first screen).
+                  final bool compactCards = constraints.maxWidth < 550;
+                  final crossAxisCount = constraints.maxWidth < 950 ? 2 : 4;
                   final statCards = [
                     _buildStatCard(
                       'Total Orders',
                       '${(_summary?['totalOrders'] ?? 0)}',
                       LucideIcons.package,
                       false,
+                      compact: compactCards,
                     ),
                     _buildStatCard(
                       'Net Revenue',
                       '₹${num.parse(_summary?['netRevenue']?.toString() ?? '0').toStringAsFixed(0)}',
                       LucideIcons.trendingUp,
                       false,
+                      compact: compactCards,
                     ),
                     if (gstEnabled)
                       _buildStatCard(
@@ -446,19 +447,21 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                         '₹${num.parse(_summary?['gstCollected']?.toString() ?? '0').toStringAsFixed(2)}',
                         LucideIcons.indianRupee,
                         false,
+                        compact: compactCards,
                       ),
                     _buildStatCard(
                       'Upsell Revenue',
                       '₹${num.parse(_summary?['upsellRevenue']?.toString() ?? '0').toStringAsFixed(0)}',
                       LucideIcons.sparkles,
                       true,
+                      compact: compactCards,
                     ),
                   ];
                   return GridView.builder(
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: crossAxisCount,
-                      mainAxisSpacing: 16.r,
-                      crossAxisSpacing: 16.r,
+                      mainAxisSpacing: compactCards ? 12.r : 16.r,
+                      crossAxisSpacing: compactCards ? 12.r : 16.r,
                       mainAxisExtent: 110, // 105 overflowed by 0.26 px
                     ),
                     shrinkWrap: true,
@@ -588,8 +591,80 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
     String title,
     String value,
     IconData icon,
-    bool primary,
-  ) {
+    bool primary, {
+    bool compact = false,
+  }) {
+    final decoration = BoxDecoration(
+      color: primary ? const Color(0xFF0F172A) : Colors.white,
+      borderRadius: BorderRadius.circular(compact ? 24.r : 32.r),
+      border: primary ? null : Border.all(color: Colors.grey.shade100),
+      boxShadow: primary
+          ? [
+              BoxShadow(
+                color: Colors.black.withAlpha(50),
+                blurRadius: 20.r,
+                offset: Offset(0, 10.h),
+              ),
+            ]
+          : [BoxShadow(color: Colors.black.withAlpha(5), blurRadius: 10.r)],
+    );
+    if (compact) {
+      // Phone half-width card: label + small icon on top, value below.
+      return Container(
+        padding: EdgeInsets.all(16.r),
+        decoration: decoration,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    title.toUpperCase(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 9.sp,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.8,
+                      color: primary ? Colors.grey.shade400 : Colors.grey,
+                    ),
+                  ),
+                ),
+                SizedBox(width: 6.w),
+                Container(
+                  padding: EdgeInsets.all(7.r),
+                  decoration: BoxDecoration(
+                    color: primary ? const Color(0xFFFF5C00) : Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                  child: Icon(
+                    icon,
+                    color: primary ? Colors.white : const Color(0xFFFF5C00),
+                    size: 14.sp,
+                  ),
+                ),
+              ],
+            ),
+            const Spacer(),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 22.sp,
+                  fontWeight: FontWeight.w900,
+                  color: primary ? Colors.white : const Color(0xFF0F172A),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
       padding: EdgeInsets.all(24.r),
       decoration: BoxDecoration(

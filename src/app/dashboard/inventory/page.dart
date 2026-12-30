@@ -163,12 +163,12 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                     children: [
                       Text(
                         'Inventory',
-                        style: TextStyle(fontSize: 36.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A), letterSpacing: -1),
+                        style: TextStyle(fontSize: isMobile ? 28.sp : 36.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A), letterSpacing: -1),
                       ),
                       SizedBox(height: 4.h),
                       Text(
-                        'Manage ingredients and raw\nstock',
-                        style: TextStyle(fontSize: 14.sp, fontWeight: FontWeight.w500, color: Colors.blueGrey.shade400, height: 1.3),
+                        isMobile ? 'Manage ingredients and raw stock' : 'Manage ingredients and raw\nstock',
+                        style: TextStyle(fontSize: isMobile ? 12.sp : 14.sp, fontWeight: FontWeight.w500, color: Colors.blueGrey.shade400, height: 1.3),
                       ),
                     ],
                   ),
@@ -176,7 +176,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                 GestureDetector(
                   onTap: () => setState(() => _showForm = !_showForm),
                   child: Container(
-                    padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 14.h),
+                    padding: EdgeInsets.symmetric(horizontal: isMobile ? 16.w : 20.w, vertical: isMobile ? 12.h : 14.h),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFF5C00),
                       borderRadius: BorderRadius.circular(16.r),
@@ -194,7 +194,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                         Icon(_showForm ? LucideIcons.x : LucideIcons.plus, color: Colors.white, size: 16.sp),
                         SizedBox(width: 8.w),
                         Text(
-                          _showForm ? 'Cancel' : 'Add\nItem',
+                          _showForm ? 'Cancel' : (isMobile ? 'Add Item' : 'Add\nItem'),
                           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.sp, height: 1.1),
                           textAlign: TextAlign.center,
                         ),
@@ -204,19 +204,19 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                 ),
               ],
             ),
-            SizedBox(height: 24.h),
+            SizedBox(height: isMobile ? 18.h : 24.h),
 
             // Stats
             Row(
               children: [
-                Expanded(child: _buildStatCard("Total\nItems", _items.length.toString(), false)),
-                SizedBox(width: 12.w),
-                Expanded(child: _buildStatCard("Low\nStock", lowStockCount.toString(), lowStockCount > 0)),
-                SizedBox(width: 12.w),
-                Expanded(child: _buildStatCard("Total\nValue", "₹${totalValue.toStringAsFixed(0)}", false)),
+                Expanded(child: _buildStatCard("Total\nItems", _items.length.toString(), false, compact: isMobile)),
+                SizedBox(width: isMobile ? 10.w : 12.w),
+                Expanded(child: _buildStatCard("Low\nStock", lowStockCount.toString(), lowStockCount > 0, compact: isMobile)),
+                SizedBox(width: isMobile ? 10.w : 12.w),
+                Expanded(child: _buildStatCard("Total\nValue", "₹${totalValue.toStringAsFixed(0)}", false, compact: isMobile)),
               ],
             ),
-            SizedBox(height: 24.h),
+            SizedBox(height: isMobile ? 18.h : 24.h),
 
             // Form
             if (_showForm) ...[
@@ -288,6 +288,16 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                   ),
                 ),
               )
+            else if (isMobile)
+              // Phones: one column of content-height cards (no fixed 340dp tile).
+              Column(
+                children: [
+                  for (int i = 0; i < _items.length; i++) ...[
+                    if (i > 0) SizedBox(height: 14.h),
+                    _buildInventoryCard(_items[i], compact: true),
+                  ],
+                ],
+              )
             else
               GridView.builder(
                 shrinkWrap: true,
@@ -310,9 +320,9 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
     );
   }
 
-  Widget _buildStatCard(String title, String value, bool isRed) {
+  Widget _buildStatCard(String title, String value, bool isRed, {bool compact = false}) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 20.h),
+      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: compact ? 14.h : 20.h),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20.r),
@@ -329,11 +339,11 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(title.toUpperCase(), style: TextStyle(fontSize: 10.sp, fontWeight: FontWeight.w900, color: Colors.blueGrey.shade300, letterSpacing: 1, height: 1.2), maxLines: 2),
-          SizedBox(height: 12.h),
+          SizedBox(height: compact ? 8.h : 12.h),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(value, style: TextStyle(fontSize: 28.sp, fontWeight: FontWeight.w900, color: isRed ? Colors.red : const Color(0xFF0F172A), letterSpacing: -1)),
+            child: Text(value, style: TextStyle(fontSize: compact ? 24.sp : 28.sp, fontWeight: FontWeight.w900, color: isRed ? Colors.red : const Color(0xFF0F172A), letterSpacing: -1)),
           ),
         ],
       ),
@@ -384,9 +394,13 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
     );
   }
 
-  Widget _buildInventoryCard(dynamic item) {
+  /// [compact] (phones): content-height card, details in a 2x2 block instead
+  /// of 4 full-width rows. Otherwise fills its fixed-height grid tile.
+  Widget _buildInventoryCard(dynamic item, {bool compact = false}) {
     final bool isLow = (item['currentStock'] ?? 0) <= (item['lowStockThreshold'] ?? 0);
     final bool isEditing = _editingItem == item['_id'];
+    Widget fill(Widget child) => compact ? child : Expanded(child: child);
+    final num totalValueNum = (item['currentStock'] ?? 0) * (item['costPerUnit'] ?? 0);
     
     double stockPct = 100.0;
     if ((item['lowStockThreshold'] ?? 0) > 0) {
@@ -406,11 +420,12 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
       child: Column(
         children: [
           Container(height: 6.h, width: double.infinity, color: isLow ? Colors.red.shade400 : const Color(0xFFFF5C00)),
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.all(20.r),
+          fill(
+            Padding(
+              padding: EdgeInsets.all(compact ? 16.r : 20.r),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -456,7 +471,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                         ),
                     ],
                   ),
-                  SizedBox(height: 20.h),
+                  SizedBox(height: compact ? 14.h : 20.h),
                   
                   // Progress Bar
                   Row(
@@ -479,9 +494,30 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                       ),
                     ),
                   ),
-                  SizedBox(height: 20.h),
+                  SizedBox(height: compact ? 14.h : 20.h),
                   
                   // Details
+                  if (compact)
+                    Container(
+                      padding: EdgeInsets.all(12.r),
+                      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(14.r)),
+                      child: Column(
+                        children: [
+                          Row(children: [
+                            Expanded(child: _buildDetailCell('Current Stock', 'currentStock', item, isEditing)),
+                            SizedBox(width: 10.w),
+                            Expanded(child: _buildDetailCell('Low Alert At', 'lowStockThreshold', item, isEditing)),
+                          ]),
+                          SizedBox(height: 10.h),
+                          Row(children: [
+                            Expanded(child: _buildDetailCell('Cost per Unit', 'costPerUnit', item, isEditing, prefix: '₹')),
+                            SizedBox(width: 10.w),
+                            Expanded(child: _buildDetailCell('Total Value', '', item, false, valueOverride: '₹${totalValueNum.toStringAsFixed(2)}', valueColor: const Color(0xFFFF5C00))),
+                          ]),
+                        ],
+                      ),
+                    )
+                  else
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -502,7 +538,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                   ),
                   
                   // Buttons
-                  SizedBox(height: 16.h),
+                  SizedBox(height: compact ? 14.h : 16.h),
                   if (isEditing)
                     Row(
                       children: [
@@ -551,6 +587,38 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
           ),
         ],
       ),
+    );
+  }
+
+  // Phone detail cell: small label over the value (or an inline edit field).
+  Widget _buildDetailCell(String label, String key, dynamic item, bool isEditing,
+      {String prefix = '', String? valueOverride, Color? valueColor}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 9.sp, fontWeight: FontWeight.w900, color: Colors.blueGrey.shade300, letterSpacing: 0.5)),
+        SizedBox(height: 4.h),
+        if (isEditing)
+          TextField(
+            onChanged: (v) => _editForm[key] = v,
+            controller: TextEditingController(text: _editForm[key].toString())..selection = TextSelection.collapsed(offset: _editForm[key].toString().length),
+            keyboardType: TextInputType.number,
+            style: TextStyle(fontSize: 15.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A)),
+            decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.zero, border: UnderlineInputBorder()),
+          )
+        else
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(valueOverride ?? '$prefix${item[key]}',
+                maxLines: 1,
+                style: TextStyle(fontSize: 15.sp, fontWeight: FontWeight.w900, color: valueColor ?? const Color(0xFF0F172A))),
+          ),
+      ],
     );
   }
 

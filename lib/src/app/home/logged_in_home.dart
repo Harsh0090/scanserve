@@ -166,7 +166,8 @@ class _LoggedInHomePageState extends ConsumerState<LoggedInHomePage> {
             _navPill('Analytics', LucideIcons.barChart2, '/dashboard/analytics'),
           ]))),
           const SizedBox(width: 8),
-          _logoutBtn(),
+          // narrow phones: icon-only logout so the nav pills aren't clipped
+          _logoutBtn(compact: MediaQuery.sizeOf(context).width < 420),
         ]),
         const SizedBox(height: 8),
         _buildFilterRow(),
@@ -197,21 +198,27 @@ class _LoggedInHomePageState extends ConsumerState<LoggedInHomePage> {
     );
   }
 
-  Widget _logoutBtn() {
-    return GestureDetector(
-      onTap: _loggingOut ? null : _handleLogout,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFFECACA)),
+  Widget _logoutBtn({bool compact = false}) {
+    return Semantics(
+      button: true,
+      label: 'Logout',
+      child: GestureDetector(
+        onTap: _loggingOut ? null : _handleLogout,
+        child: Container(
+          padding: EdgeInsets.symmetric(horizontal: compact ? 11 : 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFFECACA)),
+          ),
+          child: Row(children: [
+            Icon(LucideIcons.logOut, size: 14, color: Colors.red.shade500),
+            if (!compact) ...[
+              const SizedBox(width: 6),
+              Text(_loggingOut ? '...' : 'LOGOUT', style: TextStyle(
+                fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.5, color: Colors.red.shade500)),
+            ],
+          ]),
         ),
-        child: Row(children: [
-          Icon(LucideIcons.logOut, size: 14, color: Colors.red.shade500),
-          const SizedBox(width: 6),
-          Text(_loggingOut ? '...' : 'LOGOUT', style: TextStyle(
-            fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.5, color: Colors.red.shade500)),
-        ]),
       ),
     );
   }
@@ -296,6 +303,9 @@ class _LoggedInHomePageState extends ConsumerState<LoggedInHomePage> {
       builder: (context, constraints) {
         final crossAxisCount = constraints.maxWidth >= 900 ? 4 : 2;
         return GridView.builder(
+          // explicit zero: otherwise the grid inherits the status-bar inset as
+          // top padding (the big empty gap under the title)
+          padding: EdgeInsets.zero,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

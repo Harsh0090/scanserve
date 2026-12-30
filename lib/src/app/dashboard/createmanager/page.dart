@@ -417,10 +417,13 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                     padding: EdgeInsets.all(32.r),
                     child: Column(
                       children: [
+                        // labels shrink (ellipsis) instead of overflowing a narrow pane
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
+                            Flexible(
+                              child: Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
                                   LucideIcons.users,
@@ -428,8 +431,11 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                                   color: Colors.grey,
                                 ),
                                 SizedBox(width: 8.w),
-                                Text(
+                                Flexible(
+                                  child: Text(
                                   'MANAGEMENT TEAM',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 12.sp,
                                     fontWeight: FontWeight.w900,
@@ -437,9 +443,14 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                                     letterSpacing: 1,
                                   ),
                                 ),
+                                ),
                               ],
+                              ),
                             ),
-                            Row(
+                            SizedBox(width: 8.w),
+                            Flexible(
+                              child: Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
                                   LucideIcons.shieldCheck,
@@ -447,8 +458,11 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                                   color: Colors.green,
                                 ),
                                 SizedBox(width: 8.w),
-                                Text(
+                                Flexible(
+                                  child: Text(
                                   'SECURE CLOUD SYNC',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 10.sp,
                                     fontWeight: FontWeight.bold,
@@ -456,27 +470,24 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                                     letterSpacing: 1,
                                   ),
                                 ),
+                                ),
                               ],
+                              ),
                             ),
                           ],
                         ),
                         SizedBox(height: 32.h),
 
                         Expanded(
-                          child: GridView.builder(
-                            gridDelegate:
-                                SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 400.w,
-                                  mainAxisExtent: _isOwner ? 290.h : 220.h,
-                                  crossAxisSpacing: 16.w,
-                                  mainAxisSpacing: 16.h,
-                                ),
-                            itemCount: filteredBranches.length,
-                            itemBuilder: (ctx, idx) {
+                          child: LayoutBuilder(builder: (ctx, cons) {
+                            // Phones (1 column): content-height cards, so the View Only
+                            // row (2 lines on narrow screens) can't overflow a fixed tile.
+                            final bool listMode = cons.maxWidth < 600;
+                            Widget buildCard(int idx) {
                               final b = filteredBranches[idx];
                               final hasManager = b['manager'] != null;
                               return Container(
-                                padding: EdgeInsets.all(24.r),
+                                padding: EdgeInsets.all(listMode ? 20.r : 24.r),
                                 decoration: BoxDecoration(
                                   color: Colors.white,
                                   borderRadius: BorderRadius.circular(32.r),
@@ -527,7 +538,7 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                                           ),
                                       ],
                                     ),
-                                    const Spacer(),
+                                    listMode ? SizedBox(height: 14.h) : const Spacer(),
                                     Text(
                                       b['name'] ?? 'Unnamed',
                                       style: TextStyle(
@@ -625,8 +636,26 @@ class _ManagerCreatePageState extends ConsumerState<ManagerCreatePage> {
                                   ],
                                 ),
                               );
-                            },
-                          ),
+                            }
+                            if (listMode) {
+                              return ListView.separated(
+                                itemCount: filteredBranches.length,
+                                separatorBuilder: (_, _) => SizedBox(height: 14.h),
+                                itemBuilder: (_, idx) => buildCard(idx),
+                              );
+                            }
+                            return GridView.builder(
+                            gridDelegate:
+                                SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: 400.w,
+                                  mainAxisExtent: _isOwner ? 290.h : 220.h,
+                                  crossAxisSpacing: 16.w,
+                                  mainAxisSpacing: 16.h,
+                                ),
+                            itemCount: filteredBranches.length,
+                            itemBuilder: (ctx, idx) => buildCard(idx),
+                          );
+                          }),
                         ),
                       ],
                     ),

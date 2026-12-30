@@ -1159,8 +1159,10 @@ class _MenuModalState extends ConsumerState<MenuModal> {
   }) {
     return Container(
       color: Colors.grey.shade50,
+      // Mobile: the room for the bottom cart sheet is scroll padding inside the
+      // grid (below), not a fixed empty band under it, so items fill the screen.
       padding: EdgeInsets.symmetric(horizontal: 16.w).copyWith(
-        bottom: isWide ? 24.h : 140.h,
+        bottom: isWide ? 24.h : 0,
       ),
       child: _isLoading
           ? const Center(child: CircularProgressIndicator(color: Colors.orange))
@@ -1169,7 +1171,7 @@ class _MenuModalState extends ConsumerState<MenuModal> {
                   child: Text('No items found', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey)),
                 )
               : GridView.builder(
-                  padding: EdgeInsets.only(top: 8.h),
+                  padding: EdgeInsets.only(top: 8.h, bottom: isWide ? 0 : 140.h),
                   physics: const BouncingScrollPhysics(),
                   gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: isWide ? 220.0 : 200.0,

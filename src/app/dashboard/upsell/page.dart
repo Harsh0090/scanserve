@@ -14,6 +14,23 @@ class UpsellPage extends ConsumerStatefulWidget {
 
 class _UpsellPageState extends ConsumerState<UpsellPage> {
   bool _isLoading = false;
+  // Phones get a smaller header, 2-row filters and tighter cards (desktop/tablet unchanged).
+  bool get _phone => MediaQuery.sizeOf(context).width < 600;
+
+  Future<void> _pickDates() async {
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+    if (picked != null) {
+      setState(() {
+        _startDate = picked.start;
+        _endDate = picked.end;
+      });
+      _fetchGraphData();
+    }
+  }
   List<dynamic> _menuItems = [];
   List<dynamic> _rules = [];
 
@@ -285,7 +302,7 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                         child: Icon(
                           LucideIcons.sparkles,
                           color: Colors.white,
-                          size: 24.sp,
+                          size: _phone ? 18.sp : 24.sp,
                         ),
                       ),
                       SizedBox(width: 12.w),
@@ -300,11 +317,11 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                       ),
                     ],
                   ),
-                  SizedBox(height: 16.h),
+                  SizedBox(height: _phone ? 10.h : 16.h),
                   RichText(
                     text: TextSpan(
                       style: TextStyle(
-                        fontSize: 32.sp,
+                        fontSize: _phone ? 24.sp : 32.sp,
                         fontWeight: FontWeight.w900,
                         color: Color(0xFF0F172A),
                         letterSpacing: -1,
@@ -323,20 +340,15 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                     'Design automated pairings to boost your average order value.',
                     style: TextStyle(
                       color: Colors.grey,
-                      fontSize: 14.sp,
+                      fontSize: _phone ? 12.sp : 14.sp,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  SizedBox(height: 32.h),
+                  SizedBox(height: _phone ? 20.h : 32.h),
 
                   // Analytics Controls & Graph
-                  Wrap(
-                    spacing: 12.w,
-                    runSpacing: 12.h,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (isOwner)
-                        Container(
+                  Builder(builder: (context) {
+                    final branchDropdown = Container(
                           padding: EdgeInsets.symmetric(horizontal: 16.w),
                           decoration: BoxDecoration(
                             color: Colors.white,
@@ -345,6 +357,7 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                           ),
                           child: DropdownButtonHideUnderline(
                             child: DropdownButton<String>(
+                              isExpanded: _phone,
                               value: _selectedBranch.isEmpty
                                   ? null
                                   : _selectedBranch,
@@ -370,8 +383,12 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                               },
                             ),
                           ),
-                        ),
-                      Container(
+                        );
+                    // Date display (tap to pick, same as APPLY DATES)
+                    final dateChip = InkWell(
+                      onTap: _pickDates,
+                      borderRadius: BorderRadius.circular(16.r),
+                      child: Container(
                         padding: EdgeInsets.symmetric(
                           horizontal: 16.w,
                           vertical: 12.h,
@@ -390,35 +407,27 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                               color: Colors.orange,
                             ),
                             SizedBox(width: 8.w),
-                            Text(
-                              '${_fmtDate(_startDate)} / ${_fmtDate(_endDate)}',
-                              style: TextStyle(
-                                fontSize: 11.sp,
-                                fontWeight: FontWeight.w900,
+                            Flexible(
+                              child: Text(
+                                '${_fmtDate(_startDate)} / ${_fmtDate(_endDate)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.sp,
+                                  fontWeight: FontWeight.w900,
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
-                      ElevatedButton.icon(
-                        onPressed: () async {
-                          final picked = await showDateRangePicker(
-                            context: context,
-                            firstDate: DateTime(2020),
-                            lastDate: DateTime.now(),
-                          );
-                          if (picked != null) {
-                            setState(() {
-                              _startDate = picked.start;
-                              _endDate = picked.end;
-                            });
-                            _fetchGraphData();
-                          }
-                        },
+                    );
+                    final applyButton = ElevatedButton.icon(
+                        onPressed: _pickDates,
                         icon: const Icon(LucideIcons.filter, size: 14),
-                        label: const Text(
-                          'APPLY DATES',
-                          style: TextStyle(
+                        label: Text(
+                          _phone ? 'APPLY' : 'APPLY DATES',
+                          style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w900,
                           ),
@@ -427,24 +436,46 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                           backgroundColor: const Color(0xFF0F172A),
                           foregroundColor: Colors.white,
                           padding: EdgeInsets.symmetric(
-                            horizontal: 24.w,
-                            vertical: 16.h,
+                            horizontal: _phone ? 16.w : 24.w,
+                            vertical: _phone ? 12.h : 16.h,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16.r),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
+                      );
+                    if (_phone) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (isOwner) ...[branchDropdown, SizedBox(height: 10.h)],
+                          Row(children: [
+                            Expanded(child: dateChip),
+                            SizedBox(width: 8.w),
+                            applyButton,
+                          ]),
+                        ],
+                      );
+                    }
+                    return Wrap(
+                      spacing: 12.w,
+                      runSpacing: 12.h,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (isOwner) branchDropdown,
+                        dateChip,
+                        applyButton,
+                      ],
+                    );
+                  }),
                   (_graphData.isEmpty)
                       ? SizedBox.shrink()
                       : const SizedBox(height: 24),
                   (_graphData.isEmpty)
                       ? SizedBox.shrink()
                       : Container(
-                          height: 300.h,
-                          padding: EdgeInsets.all(24.r),
+                          height: _phone ? 240.h : 300.h,
+                          padding: EdgeInsets.all(_phone ? 16.r : 24.r),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(40.r),
@@ -467,15 +498,15 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                             ],
                           ),
                         ),
-                  SizedBox(height: 32.h),
+                  SizedBox(height: _phone ? 20.h : 32.h),
 
                   // Creation Zone
                   if (isOwner)
                     Container(
-                      padding: EdgeInsets.all(32.r),
+                      padding: EdgeInsets.all(_phone ? 20.r : 32.r),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(40.r),
+                        borderRadius: BorderRadius.circular(_phone ? 28.r : 40.r),
                         border: Border.all(color: Colors.grey.shade100),
                         boxShadow: [
                           BoxShadow(
@@ -521,7 +552,7 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                                 ),
                             ],
                           ),
-                          SizedBox(height: 24.h),
+                          SizedBox(height: _phone ? 16.h : 24.h),
                           LayoutBuilder(
                             builder: (ctx, constraints) {
                               final isMobile = constraints.maxWidth < 600;
@@ -529,6 +560,10 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                                 direction: isMobile
                                     ? Axis.vertical
                                     : Axis.horizontal,
+                                // mobile: DEPLOY spans the card width
+                                crossAxisAlignment: isMobile
+                                    ? CrossAxisAlignment.stretch
+                                    : CrossAxisAlignment.center,
                                 children: [
                                   Expanded(
                                     flex: isMobile ? 0 : 1,
@@ -620,32 +655,33 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        const Text(
+                                        // same sizes as "IF A CUSTOMER BUYS..." (was unscaled)
+                                        Text(
                                           'OFFER THEM THIS...',
                                           style: TextStyle(
-                                            fontSize: 11,
+                                            fontSize: 11.sp,
                                             fontWeight: FontWeight.w900,
                                             color: Colors.grey,
                                           ),
                                         ),
-                                        const SizedBox(height: 8),
+                                        SizedBox(height: 8.h),
                                         Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 16,
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: 16.w,
                                           ),
                                           decoration: BoxDecoration(
                                             color: Colors.grey.shade50,
                                             borderRadius: BorderRadius.circular(
-                                              16,
+                                              16.r,
                                             ),
                                           ),
                                           child: DropdownButtonHideUnderline(
                                             child: DropdownButton<String>(
                                               isExpanded: true,
-                                              hint: const Text(
+                                              hint: Text(
                                                 'Select Suggestion',
                                                 style: TextStyle(
-                                                  fontSize: 14,
+                                                  fontSize: 14.sp,
                                                   fontWeight: FontWeight.bold,
                                                 ),
                                               ),
@@ -662,8 +698,8 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                                                           child: Text(
                                                             i['name'],
                                                             style:
-                                                                const TextStyle(
-                                                                  fontSize: 14,
+                                                                TextStyle(
+                                                                  fontSize: 14.sp,
                                                                   fontWeight:
                                                                       FontWeight
                                                                           .bold,
@@ -686,7 +722,7 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                                     ),
                                   ),
                                   if (isMobile)
-                                    const SizedBox(height: 24)
+                                    SizedBox(height: _phone ? 18.h : 24)
                                   else
                                     const SizedBox(width: 24),
                                   ElevatedButton.icon(
@@ -712,7 +748,7 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                                       foregroundColor: Colors.white,
                                       padding: EdgeInsets.symmetric(
                                         horizontal: 32.w,
-                                        vertical: 20.h,
+                                        vertical: _phone ? 14.h : 20.h,
                                       ),
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(16.r),
@@ -723,9 +759,9 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                               );
                             },
                           ),
-                          SizedBox(height: 32.h),
+                          SizedBox(height: _phone ? 20.h : 32.h),
                           const Divider(height: 1, color: Colors.black12),
-                          SizedBox(height: 24.h),
+                          SizedBox(height: _phone ? 16.h : 24.h),
                           Text(
                             'PITCH MESSAGE',
                             style: TextStyle(
@@ -760,7 +796,7 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                       ),
                     ),
 
-                  SizedBox(height: 48.h),
+                  SizedBox(height: _phone ? 28.h : 48.h),
 
                   // Current Pairings
                   Row(
@@ -769,7 +805,7 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                       Text(
                         'CURRENT PAIRINGS',
                         style: TextStyle(
-                          fontSize: 20.sp,
+                          fontSize: _phone ? 16.sp : 20.sp,
                           fontWeight: FontWeight.w900,
                           color: const Color(0xFF0F172A),
                         ),
@@ -808,15 +844,15 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                       ),
                     ],
                   ),
-                  SizedBox(height: 24.h),
+                  SizedBox(height: _phone ? 14.h : 24.h),
 
                   if (_rules.isEmpty)
                     Container(
                       width: double.infinity,
-                      padding: EdgeInsets.all(64.r),
+                      padding: EdgeInsets.all(_phone ? 32.r : 64.r),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(40.r),
+                        borderRadius: BorderRadius.circular(_phone ? 28.r : 40.r),
                         border: Border.all(color: Colors.grey.shade100),
                       ),
                       child: Column(
@@ -830,7 +866,7 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                             child: Icon(
                               LucideIcons.sparkles,
                               color: Colors.grey,
-                              size: 40.sp,
+                              size: _phone ? 28.sp : 40.sp,
                             ),
                           ),
                           SizedBox(height: 16.h),
@@ -859,10 +895,10 @@ class _UpsellPageState extends ConsumerState<UpsellPage> {
                             return SizedBox(
                               width: cardWidth,
                               child: Container(
-                                padding: EdgeInsets.all(24.r),
+                                padding: EdgeInsets.all(_phone ? 18.r : 24.r),
                                 decoration: BoxDecoration(
                                   color: Colors.white,
-                                  borderRadius: BorderRadius.circular(32.r),
+                                  borderRadius: BorderRadius.circular(_phone ? 24.r : 32.r),
                                   border: Border.all(
                                     color: Colors.grey.shade100,
                                   ),

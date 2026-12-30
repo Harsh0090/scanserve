@@ -2420,124 +2420,144 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> with KitchenSta
                 LayoutBuilder(
                   builder: (ctx, constraints) {
                     final isMobile = !Responsive.useDesktopLayout(context);
+                    final Widget kitchenPill = KitchenPill(
+                      open: kitchenOpen,
+                      saving: kitchenSaving,
+                      onToggle: () => toggleKitchen(
+                        onMsg: 'Kitchen ON: customers order kar sakte hain',
+                        offMsg: 'Kitchen OFF: customer orders band',
+                      ),
+                    );
+                    final Widget printerButton = Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        IconButton(
+                          onPressed: () => _showPrinterSettingsModal(context),
+                          icon: Icon(
+                            LucideIcons.printer,
+                            size: 16.sp,
+                            color: (autoPrintKOT || autoPrintBill)
+                                ? const Color(0xFF059669)
+                                : const Color(0xFF475569),
+                          ),
+                          tooltip: 'Printer Settings',
+                          style: IconButton.styleFrom(
+                            backgroundColor: (autoPrintKOT || autoPrintBill)
+                                ? const Color(0xFFECFDF5)
+                                : Colors.white,
+                            side: BorderSide(
+                              color: (autoPrintKOT || autoPrintBill)
+                                  ? const Color(0xFFA7F3D0)
+                                  : Colors.grey.shade200,
+                            ),
+                            padding: EdgeInsets.all(isMobile ? 10.r : 12.r),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
+                          ),
+                        ),
+                        if (autoPrintKOT || autoPrintBill)
+                          Positioned(
+                            top: -3.h,
+                            right: -3.w,
+                            child: Container(
+                              padding: EdgeInsets.all(3.r),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF10B981),
+                                shape: BoxShape.circle,
+                              ),
+                              constraints: BoxConstraints(minWidth: 14.r, minHeight: 14.r),
+                              child: Center(
+                                child: Text(
+                                  '${(autoPrintKOT ? 1 : 0) + (autoPrintBill ? 1 : 0)}',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 8.sp,
+                                    fontWeight: FontWeight.w900,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                    final Widget createOrderButton = ElevatedButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _selectedTable = null;
+                        });
+                        _openMenuModal(isPickup: true);
+                      },
+                      icon: Icon(LucideIcons.plus, size: 14.sp),
+                      label: Text('CREATE ORDER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: isMobile ? 10.5.sp : 12.sp)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0F172A),
+                        foregroundColor: Colors.white,
+                        padding: EdgeInsets.symmetric(horizontal: isMobile ? 12.w : 16.w, vertical: isMobile ? 10.h : 13.h),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
+                        elevation: 2,
+                      ),
+                    );
+                    final Widget addTablesButton = ElevatedButton.icon(
+                      onPressed: () => context.go('/dashboard/pos'),
+                      icon: Icon(LucideIcons.plus, size: 14.sp),
+                      label: Text('ADD NEW TABLES', style: TextStyle(fontWeight: FontWeight.bold, fontSize: isMobile ? 10.5.sp : 12.sp)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFFF5C00),
+                        foregroundColor: Colors.white,
+                        padding: EdgeInsets.symmetric(horizontal: isMobile ? 12.w : 16.w, vertical: isMobile ? 10.h : 13.h),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
+                        elevation: 2,
+                      ),
+                    );
+                    // Phones: compact header (title, then kitchen + printer,
+                    // then the two actions side by side) instead of 3–4 wrapped rows.
+                    if (isMobile) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Table Management', style: TextStyle(fontSize: 22.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
+                          Text('Monitor and manage your floor layout in real-time.', style: TextStyle(fontSize: 12.sp, color: Colors.grey, fontWeight: FontWeight.w500)),
+                          SizedBox(height: 12.h),
+                          Row(children: [kitchenPill, const Spacer(), printerButton]),
+                          SizedBox(height: 10.h),
+                          Row(
+                            children: [
+                              if (!_viewOnly) ...[Expanded(child: createOrderButton), SizedBox(width: 8.w)],
+                              Expanded(child: addTablesButton),
+                            ],
+                          ),
+                        ],
+                      );
+                    }
                     return Wrap(
                       alignment: WrapAlignment.spaceBetween,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       spacing: 16.w,
                       runSpacing: 16.h,
                       children: [
-                        SizedBox(
-                          width: isMobile ? constraints.maxWidth : null,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Table Management', style: TextStyle(fontSize: 28.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
-                              Text('Monitor and manage your floor layout in real-time.', style: TextStyle(fontSize: 14.sp, color: Colors.grey, fontWeight: FontWeight.w500)),
-                            ],
-                          ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Table Management', style: TextStyle(fontSize: 28.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
+                            Text('Monitor and manage your floor layout in real-time.', style: TextStyle(fontSize: 14.sp, color: Colors.grey, fontWeight: FontWeight.w500)),
+                          ],
                         ),
-                        // Customer QR orders ON/OFF (website header button)
-                        KitchenPill(
-                          open: kitchenOpen,
-                          saving: kitchenSaving,
-                          onToggle: () => toggleKitchen(
-                            onMsg: 'Kitchen ON: customers order kar sakte hain',
-                            offMsg: 'Kitchen OFF: customer orders band',
-                          ),
-                        ),
+                        kitchenPill,
                         Wrap(
                           spacing: 8.w,
                           runSpacing: 8.h,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                IconButton(
-                                  onPressed: () => _showPrinterSettingsModal(context),
-                                  icon: Icon(
-                                    LucideIcons.printer,
-                                    size: 16.sp,
-                                    color: (autoPrintKOT || autoPrintBill)
-                                        ? const Color(0xFF059669)
-                                        : const Color(0xFF475569),
-                                  ),
-                                  tooltip: 'Printer Settings',
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: (autoPrintKOT || autoPrintBill)
-                                        ? const Color(0xFFECFDF5)
-                                        : Colors.white,
-                                    side: BorderSide(
-                                      color: (autoPrintKOT || autoPrintBill)
-                                          ? const Color(0xFFA7F3D0)
-                                          : Colors.grey.shade200,
-                                    ),
-                                    padding: EdgeInsets.all(isMobile ? 10.r : 12.r),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
-                                  ),
-                                ),
-                                if (autoPrintKOT || autoPrintBill)
-                                  Positioned(
-                                    top: -3.h,
-                                    right: -3.w,
-                                    child: Container(
-                                      padding: EdgeInsets.all(3.r),
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFF10B981),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      constraints: BoxConstraints(minWidth: 14.r, minHeight: 14.r),
-                                      child: Center(
-                                        child: Text(
-                                          '${(autoPrintKOT ? 1 : 0) + (autoPrintBill ? 1 : 0)}',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 8.sp,
-                                            fontWeight: FontWeight.w900,
-                                            height: 1.0,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            if (!_viewOnly) ElevatedButton.icon(
-                              onPressed: () {
-                                setState(() {
-                                  _selectedTable = null;
-                                });
-                                _openMenuModal(isPickup: true);
-                              },
-                              icon: Icon(LucideIcons.plus, size: 14.sp),
-                              label: Text('CREATE ORDER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: isMobile ? 10.5.sp : 12.sp)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F172A),
-                                foregroundColor: Colors.white,
-                                padding: EdgeInsets.symmetric(horizontal: isMobile ? 12.w : 16.w, vertical: isMobile ? 10.h : 13.h),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
-                                elevation: 2,
-                              ),
-                            ),
-                            ElevatedButton.icon(
-                              onPressed: () => context.go('/dashboard/pos'),
-                              icon: Icon(LucideIcons.plus, size: 14.sp),
-                              label: Text('ADD NEW TABLES', style: TextStyle(fontWeight: FontWeight.bold, fontSize: isMobile ? 10.5.sp : 12.sp)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFFF5C00),
-                                foregroundColor: Colors.white,
-                                padding: EdgeInsets.symmetric(horizontal: isMobile ? 12.w : 16.w, vertical: isMobile ? 10.h : 13.h),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
-                                elevation: 2,
-                              ),
-                            ),
+                            printerButton,
+                            if (!_viewOnly) createOrderButton,
+                            addTablesButton,
                           ],
-                        )
+                        ),
                       ],
                     );
                   }
                 ),
-                SizedBox(height: 32.h),
+                SizedBox(height: Responsive.useDesktopLayout(context) ? 32.h : 20.h),
                 
                 // Areas or skeleton loader
                 if (_isLoading && _areas.isEmpty) ...[
@@ -2594,6 +2614,9 @@ class _OwnerSetupPageState extends ConsumerState<OwnerSetupPage> with KitchenSta
                             mainAxisSpacing: 16.h,
                             crossAxisSpacing: 16.w,
                             childAspectRatio: 0.92,
+                            // Phones: fixed 136dp tiles (fits the 4 running-table action
+                            // buttons) instead of tall squares, so ~2x more tables fit on screen.
+                            mainAxisExtent: Responsive.useDesktopLayout(context) ? null : 136,
                           ),
                           itemCount: tables.length,
                           itemBuilder: (ctx, idx) {
@@ -2899,6 +2922,9 @@ class _SkeletonAreaState extends State<SkeletonArea> with SingleTickerProviderSt
                 mainAxisSpacing: 16.h,
                 crossAxisSpacing: 16.w,
                 childAspectRatio: 0.92,
+                // Phones: fixed 136dp tiles (fits the 4 running-table action
+                // buttons) instead of tall squares, so ~2x more tables fit on screen.
+                mainAxisExtent: Responsive.useDesktopLayout(context) ? null : 136,
               ),
               itemCount: 6,
               itemBuilder: (ctx, idx) {

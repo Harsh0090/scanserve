@@ -4275,11 +4275,16 @@ class _OrdersPageState extends ConsumerState<OrdersPage> {
                                 // Orders: website cards are ~190–260px wide
                                 // (grid-cols-2 … 2xl:5), so fit as many
                                 // columns of ≥190px as the space allows.
+                                // Restaurant cards: website grid-cols-1 below
+                                // sm, so a phone too narrow for two ≥190px
+                                // cards shows ONE column (two ~160px columns
+                                // broke item names mid-word). Food-truck cards
+                                // keep the website's 2 columns on phones.
                                 final int columns = isPayLaterTab
                                     ? (screenW < 640 ? 1 : screenW < 1024 ? 2 : 3)
                                     : ((sliverConstraints.crossAxisExtent + gap) / (190 + gap))
                                         .floor()
-                                        .clamp(2, 5);
+                                        .clamp(isFoodTruck ? 2 : 1, 5);
                                 // Equal-height rows only for restaurant order
                                 // cards (their item section flex-grows).
                                 final bool equalHeight = !isPayLaterTab && !isFoodTruck;

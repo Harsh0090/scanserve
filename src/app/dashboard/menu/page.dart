@@ -1013,15 +1013,13 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
       return _itemBelongsToCategory(i, _activeCategory);
     }).toList();
 
-    return Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: const Color(0xFFF8FAFC),
-      drawer: _buildCategoryDrawer(),
-      endDrawer: _buildAddFormDrawer(),
-      body: Column(
-        children: [
-          // Top Nav
-          Container(
+    // Phones (no category sidebar): the top bar, kitchen/night strips and the
+    // menu tabs scroll away with the dish list instead of staying pinned —
+    // pinned they used ~60% of a small screen. Desktop/tablet unchanged.
+    final bool scrollHeader = !Responsive.useDesktopLayout(context);
+
+    // Top Nav
+    final Widget topNav = Container(
             padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 18.h),
             decoration: const BoxDecoration(
               color: Colors.white,
@@ -1146,8 +1144,9 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
                 );
               },
             ),
-          ),
+          );
 
+    final List<Widget> strips = [
           // Kitchen ON/OFF strip
           KitchenStrip(
             open: kitchenOpen,
@@ -1156,27 +1155,11 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
           ),
           // 🌙 Night menu strip
           NightMenuStrip(restaurantId: kitchenRestaurantId),
+    ];
 
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Desktop Category Sidebar
-                LayoutBuilder(
-                  builder: (ctx, constraints) {
-                    final isDesktop = Responsive.useDesktopLayout(context);
-                    if (!isDesktop) return const SizedBox.shrink();
-                    return _buildCategoryDrawerConfig(isDrawer: false);
-                  },
-                ),
-
-                // Main Grid
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.all(24.r),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+    final Widget menuHeading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: MenuTypeTabs(
@@ -1194,7 +1177,7 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
                             RichText(
                               text: TextSpan(
                                 style: TextStyle(
-                                  fontSize: 30.sp,
+                                  fontSize: scrollHeader ? 22.sp : 30.sp,
                                   fontWeight: FontWeight.w900,
                                   color: const Color(0xFF0F172A),
                                   letterSpacing: -1,
@@ -1219,7 +1202,51 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
                             ),
                           ],
                         ),
-                        SizedBox(height: 20.h),
+      ],
+    );
+
+    return Scaffold(
+      key: _scaffoldKey,
+      backgroundColor: const Color(0xFFF8FAFC),
+      drawer: _buildCategoryDrawer(),
+      endDrawer: _buildAddFormDrawer(),
+      body: Column(
+        children: [
+          if (!scrollHeader) ...[topNav, ...strips],
+          Expanded(
+            child: _maybeScrollHeader(
+              enabled: scrollHeader,
+              header: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  topNav,
+                  ...strips,
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(24.r, 20.h, 24.r, 16.h),
+                    child: menuHeading,
+                  ),
+                ],
+              ),
+              child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Desktop Category Sidebar
+                LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final isDesktop = Responsive.useDesktopLayout(context);
+                    if (!isDesktop) return const SizedBox.shrink();
+                    return _buildCategoryDrawerConfig(isDrawer: false);
+                  },
+                ),
+
+                // Main Grid
+                Expanded(
+                  child: Padding(
+                    padding: scrollHeader ? EdgeInsets.fromLTRB(24.r, 0, 24.r, 24.r) : EdgeInsets.all(24.r),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!scrollHeader) ...[menuHeading, SizedBox(height: 20.h)],
                         Expanded(
                           child: filteredItems.isEmpty
                               ? Center(
@@ -2287,9 +2314,19 @@ class _MenuPageState extends ConsumerState<MenuPage> with KitchenStatusMixin {
                 ),
               ],
             ),
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  // Wraps the dish grid so `header` scrolls away above it (phones only).
+  Widget _maybeScrollHeader({required bool enabled, required Widget header, required Widget child}) {
+    if (!enabled) return child;
+    return NestedScrollView(
+      headerSliverBuilder: (ctx, _) => [SliverToBoxAdapter(child: header)],
+      body: child,
     );
   }
 

@@ -7,6 +7,7 @@ import '../../../utils/apiClient.dart';
 import '../../../utils/apiConfig.dart';
 import '../../context/AuthContext.dart';
 import '../../../utils/expense_groups.dart';
+import '../../../utils/responsive.dart';
 import 'package:fl_chart/fl_chart.dart';
 
 class ProfitDashboardPage extends ConsumerStatefulWidget {
@@ -23,6 +24,8 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
   String _selectedBranch = '';
   bool _isLoading = false;
   int _touchedIndex = -1;
+  // Phones get tighter card padding and compact rows (desktop/tablet unchanged).
+  bool get _phone => MediaQuery.sizeOf(context).width < 600;
 
   bool _isGstEnabled = false;
   num _selectedGstRate = 5;
@@ -564,9 +567,58 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Header
-                Container(
-                  padding: EdgeInsets.all(24.r),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(40.r), border: Border.all(color: Colors.grey.shade100)),
+                Builder(builder: (context) {
+                  // Phones: tighter card, smaller icon/title, filters in 2 rows instead of 3.
+                  final bool phone = MediaQuery.sizeOf(context).width < 600;
+                  Future<void> pickDates() async {
+                    final picked = await showDateRangePicker(context: context, firstDate: DateTime(2020), lastDate: DateTime.now());
+                    if (picked != null) {
+                      setState(() { _quickFilter = 'custom'; _startDate = picked.start; _endDate = picked.end; });
+                      _fetchAllData();
+                    }
+                  }
+                  final branchDropdown = Container(
+                    padding: EdgeInsets.symmetric(horizontal: 16.w),
+                    decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(16.r), border: Border.all(color: Colors.grey.shade100)),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        isExpanded: phone,
+                        value: _selectedBranch.isEmpty ? null : _selectedBranch,
+                        items: _branches.map((b) => DropdownMenuItem<String>(value: b['_id'], child: Text(b['name'], style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.bold)))).toList(),
+                        onChanged: (v) { if (v != null) { setState(() => _selectedBranch = v); _fetchAllData(); } },
+                      ),
+                    ),
+                  );
+                  // Date display (tap to pick, same as APPLY DATES)
+                  final dateChip = InkWell(
+                    onTap: pickDates,
+                    borderRadius: BorderRadius.circular(16.r),
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+                      decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(16.r), border: Border.all(color: Colors.grey.shade100)),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(LucideIcons.calendar, size: 14.sp, color: Colors.orange),
+                          SizedBox(width: 8.w),
+                          Flexible(child: Text('${_fmtDate(_startDate)} / ${_fmtDate(_endDate)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.sp, fontWeight: FontWeight.w900))),
+                        ],
+                      ),
+                    ),
+                  );
+                  final applyButton = ElevatedButton.icon(
+                    onPressed: pickDates,
+                    icon: Icon(LucideIcons.filter, size: 14.sp),
+                    label: Text(phone ? 'APPLY' : 'APPLY DATES', style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w900)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0F172A), foregroundColor: Colors.white,
+                      padding: EdgeInsets.symmetric(horizontal: phone ? 16.w : 24.w, vertical: phone ? 12.h : 16.h),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r))
+                    ),
+                  );
+                  return Container(
+                  padding: EdgeInsets.all(phone ? 16.r : 24.r),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(phone ? 28.r : 40.r), border: Border.all(color: Colors.grey.shade100)),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -584,17 +636,21 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Container(
-                                  padding: EdgeInsets.all(16.r),
-                                  decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(24.r), boxShadow: [BoxShadow(color: Colors.black.withAlpha(50), blurRadius: 20.r)]),
-                                  child: Icon(LucideIcons.layoutDashboard, color: Colors.orange, size: 24.sp),
+                                  padding: EdgeInsets.all(phone ? 10.r : 16.r),
+                                  decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(phone ? 16.r : 24.r), boxShadow: [BoxShadow(color: Colors.black.withAlpha(50), blurRadius: 20.r)]),
+                                  child: Icon(LucideIcons.layoutDashboard, color: Colors.orange, size: phone ? 18.sp : 24.sp),
                                 ),
-                                SizedBox(width: 20.w),
+                                SizedBox(width: phone ? 12.w : 20.w),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(isLimited ? 'EXPENSE TRACKER' : 'FINANCE ANALYTICS', style: TextStyle(fontSize: 24.sp, fontWeight: FontWeight.w900, color: const Color(0xFF1E293B))),
-                                      SizedBox(height: 8.h),
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(isLimited ? 'EXPENSE TRACKER' : 'FINANCE ANALYTICS', maxLines: 1, style: TextStyle(fontSize: phone ? 20.sp : 24.sp, fontWeight: FontWeight.w900, color: const Color(0xFF1E293B))),
+                                      ),
+                                      SizedBox(height: phone ? 4.h : 8.h),
                                       Wrap(
                                         crossAxisAlignment: WrapCrossAlignment.center,
                                         spacing: 8.w, runSpacing: 4.h,
@@ -609,63 +665,35 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                               ],
                             ),
                           ),
-                          if (isMobile) SizedBox(height: 16.h),
+                          if (isMobile) SizedBox(height: phone ? 12.h : 16.h),
+                          if (phone)
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (user?['role'] == 'owner') ...[branchDropdown, SizedBox(height: 10.h)],
+                                Row(children: [Expanded(child: dateChip), SizedBox(width: 8.w), applyButton]),
+                              ],
+                            )
+                          else
                           Wrap(
                         spacing: 12.w, runSpacing: 12.h, crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (user?['role'] == 'owner')
-                            Container(
-                              padding: EdgeInsets.symmetric(horizontal: 16.w),
-                              decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(16.r), border: Border.all(color: Colors.grey.shade100)),
-                              child: DropdownButtonHideUnderline(
-                                child: DropdownButton<String>(
-                                  value: _selectedBranch.isEmpty ? null : _selectedBranch,
-                                  items: _branches.map((b) => DropdownMenuItem<String>(value: b['_id'], child: Text(b['name'], style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.bold)))).toList(),
-                                  onChanged: (v) { if (v != null) { setState(() => _selectedBranch = v); _fetchAllData(); } },
-                                ),
-                              ),
-                            ),
-                          // Date display (simpler than full picker for space)
-                          Container(
-                            padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
-                            decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(16.r), border: Border.all(color: Colors.grey.shade100)),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(LucideIcons.calendar, size: 14.sp, color: Colors.orange),
-                                SizedBox(width: 8.w),
-                                Text('${_fmtDate(_startDate)} / ${_fmtDate(_endDate)}', style: TextStyle(fontSize: 11.sp, fontWeight: FontWeight.w900)),
-                              ],
-                            ),
-                          ),
-                          ElevatedButton.icon(
-                            onPressed: () async {
-                              final picked = await showDateRangePicker(context: context, firstDate: DateTime(2020), lastDate: DateTime.now());
-                              if (picked != null) {
-                                setState(() { _quickFilter = 'custom'; _startDate = picked.start; _endDate = picked.end; });
-                                _fetchAllData();
-                              }
-                            },
-                            icon: Icon(LucideIcons.filter, size: 14.sp),
-                            label: Text('APPLY DATES', style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w900)),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF0F172A), foregroundColor: Colors.white,
-                              padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 16.h),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r))
-                            ),
-                          )
+                          if (user?['role'] == 'owner') branchDropdown,
+                          dateChip,
+                          applyButton,
                         ],
                       )
                     ],
                   );
                 },
               ),
-                  SizedBox(height: 20.h),
+                  SizedBox(height: phone ? 14.h : 20.h),
                   _buildQuickFilters(),
                     ],
                   ),
-            ),
-                SizedBox(height: 32.h),
+            );
+                }),
+                SizedBox(height: Responsive.useDesktopLayout(context) ? 32.h : 20.h),
 
                 // Main Content
                 LayoutBuilder(
@@ -736,13 +764,14 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                                 // GST Box
                                 if (_isGstEnabled && _gstData != null)
                                   Container(
-                                    padding: EdgeInsets.all(32.r),
-                                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(40.r), border: Border.all(color: Colors.grey.shade100)),
+                                    padding: EdgeInsets.all(_phone ? 18.r : 32.r),
+                                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(_phone ? 28.r : 40.r), border: Border.all(color: Colors.grey.shade100)),
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Wrap(
                                           alignment: WrapAlignment.spaceBetween,
+                                          spacing: 8.w,
                                           runSpacing: 12.h,
                                           crossAxisAlignment: WrapCrossAlignment.center,
                                           children: [
@@ -755,7 +784,7 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                                                   child: Icon(LucideIcons.receiptText, color: const Color(0xFF059669), size: 20.sp),
                                                 ),
                                                 SizedBox(width: 12.w),
-                                                Text('GST BREAKDOWN ($_selectedGstRate%)', style: TextStyle(fontSize: 14.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A), letterSpacing: 0.5)),
+                                                Text('GST BREAKDOWN ($_selectedGstRate%)', style: TextStyle(fontSize: _phone ? 12.5.sp : 14.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A), letterSpacing: 0.5)),
                                               ],
                                             ),
                                             InkWell(
@@ -779,13 +808,14 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                                             ),
                                           ],
                                         ),
-                                        SizedBox(height: 24.h),
+                                        SizedBox(height: _phone ? 16.h : 24.h),
                                         LayoutBuilder(
                                           builder: (ctx, constraints) {
                                             final isMobile = constraints.maxWidth < 600;
-                                            final itemWidth = isMobile ? (constraints.maxWidth - 16.w) / 2 : (constraints.maxWidth - 48.w) / 4;
+                                            final gap = isMobile ? 10.w : 16.w;
+                                            final itemWidth = isMobile ? (constraints.maxWidth - gap) / 2 - 0.5 : (constraints.maxWidth - 3 * gap) / 4 - 0.5;
                                             return Wrap(
-                                              spacing: 16.w, runSpacing: 16.h,
+                                              spacing: gap, runSpacing: isMobile ? 10.h : 16.h,
                                               children: [
                                                 SizedBox(width: itemWidth, child: _buildGstItem('Taxable', '₹${_fmtCurrency(_gstData!['totalSales'])}', Colors.grey.shade50, const Color(0xFF0F172A))),
                                                 SizedBox(width: itemWidth, child: _buildGstItem('CGST (${(_selectedGstRate / 2).toStringAsFixed(1)}%)', '₹${((num.tryParse(_gstData!['totalGST']?.toString() ?? '0') ?? 0) / 2).toStringAsFixed(2)}', Colors.grey.shade50, const Color(0xFF059669))),
@@ -802,9 +832,39 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
 
                                 // Margin Analysis
                                 Container(
-                                  padding: EdgeInsets.all(32.r),
-                                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(40.r), border: Border.all(color: Colors.grey.shade100)),
-                                  child: Wrap(
+                                  padding: EdgeInsets.all(_phone ? 18.r : 32.r),
+                                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(_phone ? 28.r : 40.r), border: Border.all(color: Colors.grey.shade100)),
+                                  // Phones: text and a smaller donut side by side instead of stacked.
+                                  child: _phone
+                                      ? Row(
+                                          children: [
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text('MARGIN ANALYSIS', style: TextStyle(fontSize: 16.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
+                                                  SizedBox(height: 6.h),
+                                                  Text('Revenue vs. operational costs for the selected period.', style: TextStyle(fontSize: 10.sp, color: Colors.grey, fontWeight: FontWeight.bold)),
+                                                  SizedBox(height: 12.h),
+                                                  Wrap(
+                                                    spacing: 14.w, runSpacing: 6.h,
+                                                    children: [
+                                                      for (final l in const [(Colors.green, 'PROFIT'), (Colors.red, 'EXPENSES')])
+                                                        Row(mainAxisSize: MainAxisSize.min, children: [
+                                                          Container(width: 10.r, height: 10.r, decoration: BoxDecoration(color: l.$1, shape: BoxShape.circle)),
+                                                          SizedBox(width: 6.w),
+                                                          Text(l.$2, style: TextStyle(fontSize: 9.sp, fontWeight: FontWeight.w900)),
+                                                        ]),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            SizedBox(width: 12.w),
+                                            SizedBox(width: 124, height: 124, child: _buildPieChart(centerRadius: 36)),
+                                          ],
+                                        )
+                                      : Wrap(
                                     alignment: WrapAlignment.spaceBetween,
                                     crossAxisAlignment: WrapCrossAlignment.center,
                                     runSpacing: 24.h, spacing: 24.w,
@@ -845,17 +905,18 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
 
                               // Transactions Table
                               Container(
-                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(40.r), border: Border.all(color: Colors.grey.shade100)),
+                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(_phone ? 28.r : 40.r), border: Border.all(color: Colors.grey.shade100)),
                                 clipBehavior: Clip.antiAlias,
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Padding(
-                                      padding: EdgeInsets.all(32.r),
+                                      padding: _phone ? EdgeInsets.fromLTRB(20.w, 18.h, 20.w, 18.h) : EdgeInsets.all(32.r),
                                       child: Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Text('TRANSACTION HISTORY', style: TextStyle(fontSize: 14.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A), letterSpacing: 1.w)),
+                                          Flexible(child: Text('TRANSACTION HISTORY', style: TextStyle(fontSize: _phone ? 13.sp : 14.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A), letterSpacing: 1.w))),
+                                          SizedBox(width: 8.w),
                                           Text('${_expenses.length} Records Found', style: TextStyle(fontSize: 10.sp, fontWeight: FontWeight.bold, color: Colors.grey)),
                                         ],
                                       ),
@@ -868,7 +929,7 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                             ],
                           ),
                         ),
-                        if (isDesktop) SizedBox(width: 32.w),
+                        isDesktop ? SizedBox(width: 32.w) : SizedBox(height: 20.h),
                         // Sidebar
                         Expanded(
                           flex: isDesktop ? 1 : 0,
@@ -968,8 +1029,8 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
 
                               // Add Expense Form
                               Container(
-                                padding: EdgeInsets.all(32.r),
-                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(40.r), border: Border.all(color: Colors.grey.shade100), boxShadow: [BoxShadow(color: Colors.black.withAlpha(5), blurRadius: 20.r)]),
+                                padding: EdgeInsets.all(_phone ? 20.r : 32.r),
+                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(_phone ? 28.r : 40.r), border: Border.all(color: Colors.grey.shade100), boxShadow: [BoxShadow(color: Colors.black.withAlpha(5), blurRadius: 20.r)]),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
@@ -977,10 +1038,10 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                                       children: [
                                         Container(padding: EdgeInsets.all(8.r), decoration: BoxDecoration(color: Colors.orange, borderRadius: BorderRadius.circular(12.r)), child: Icon(LucideIcons.plusCircle, color: Colors.white, size: 20.sp)),
                                         SizedBox(width: 12.w),
-                                        Text('ADD EXPENSE', style: TextStyle(fontSize: 20.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A), letterSpacing: -0.5.w)),
+                                        Text('ADD EXPENSE', style: TextStyle(fontSize: _phone ? 18.sp : 20.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A), letterSpacing: -0.5.w)),
                                       ],
                                     ),
-                                    SizedBox(height: 24.h),
+                                    SizedBox(height: _phone ? 18.h : 24.h),
                                     Text('CATEGORY', style: TextStyle(fontSize: 10.sp, fontWeight: FontWeight.w900, color: Colors.grey, letterSpacing: 1.w)),
                                     SizedBox(height: 8.h),
                                     Container(
@@ -1036,7 +1097,7 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                                       width: double.infinity,
                                       child: ElevatedButton(
                                         onPressed: _handleAddExpense,
-                                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F172A), foregroundColor: Colors.white, padding: EdgeInsets.symmetric(vertical: 20.h), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.r))),
+                                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F172A), foregroundColor: Colors.white, padding: EdgeInsets.symmetric(vertical: _phone ? 16.h : 20.h), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.r))),
                                         child: Text(_isLoading ? 'SAVING...' : 'SAVE TRANSACTION', style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w900, letterSpacing: 1.w)),
                                       ),
                                     )
@@ -1111,7 +1172,9 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
         onTap: onTap,
         child: Container(
           color: nested ? const Color(0x99F8FAFC) : null,
-          padding: EdgeInsets.fromLTRB(nested ? 48.w : 32.w, nested ? 16.h : 20.h, 16.w, nested ? 16.h : 20.h),
+          padding: _phone
+              ? EdgeInsets.fromLTRB(nested ? 32.w : 20.w, nested ? 10.h : 12.h, 8.w, nested ? 10.h : 12.h)
+              : EdgeInsets.fromLTRB(nested ? 48.w : 32.w, nested ? 16.h : 20.h, 16.w, nested ? 16.h : 20.h),
           child: Row(
             children: [
               Expanded(flex: 2, child: details),
@@ -1127,7 +1190,7 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                         fontWeight: FontWeight.w900,
                         color: nested ? const Color(0xFFF87171) : const Color(0xFFEF4444))),
               ),
-              SizedBox(width: 48.w, child: Center(child: action)),
+              SizedBox(width: _phone ? 40 : 48.w, child: Center(child: action)),
             ],
           ),
         ),
@@ -1138,6 +1201,8 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
         ? const SizedBox.shrink()
         : IconButton(
             onPressed: () => _handleDeleteExpense('${exp['_id']}'),
+            // compact (40dp) on phones so the button doesn't make every row 48dp+ tall
+            visualDensity: _phone ? VisualDensity.compact : null,
             icon: Icon(LucideIcons.trash2, color: const Color(0xFFCBD5E1), size: size),
             tooltip: 'Delete',
           );
@@ -1178,7 +1243,8 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
                 style: TextStyle(fontSize: 10.sp, fontWeight: FontWeight.bold, color: const Color(0xFF94A3B8))),
           ],
         ),
-        date: '${expenseDateLabel(g.items.last['expenseDate'])} – ${expenseDateLabel(g.items.first['expenseDate'])}',
+        // phones: the narrow column can't fit "dd/mm/yyyy –", so stack the two dates (2 lines, not 3)
+        date: '${expenseDateLabel(g.items.last['expenseDate'])}${_phone ? '\n' : ' – '}${expenseDateLabel(g.items.first['expenseDate'])}',
         amount: '-₹${money(g.total)}',
         action: AnimatedRotation(
           turns: open ? 0.5 : 0,
@@ -1271,20 +1337,24 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
 
   Widget _buildGstItem(String title, String amount, Color bgColor, Color textColor, {Color? titleColor}) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 16.h),
-      decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(24.r)),
+      padding: _phone ? EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h) : EdgeInsets.symmetric(horizontal: 20.w, vertical: 16.h),
+      decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(_phone ? 18.r : 24.r)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title.toUpperCase(), style: TextStyle(fontSize: 9.sp, fontWeight: FontWeight.w900, color: titleColor ?? const Color(0xFF94A3B8))),
+          Text(title.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 9.sp, fontWeight: FontWeight.w900, color: titleColor ?? const Color(0xFF94A3B8))),
           SizedBox(height: 6.h),
-          Text(amount, style: TextStyle(fontSize: 18.sp, fontWeight: FontWeight.w900, color: textColor)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(amount, maxLines: 1, style: TextStyle(fontSize: _phone ? 16.sp : 18.sp, fontWeight: FontWeight.w900, color: textColor)),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildPieChart() {
+  Widget _buildPieChart({double centerRadius = 60}) {
     final expensesVal = num.parse(_data!['totalExpenses']?.toString() ?? '0').toDouble();
     final profitVal = num.parse(_data!['netProfit']?.toString() ?? '0').toDouble();
     final validProfit = profitVal > 0 ? profitVal : 0.0;
@@ -1307,7 +1377,7 @@ class _ProfitDashboardPageState extends ConsumerState<ProfitDashboardPage> {
           },
         ),
         sectionsSpace: 4,
-        centerSpaceRadius: 60,
+        centerSpaceRadius: centerRadius,
         sections: [
           PieChartSectionData(
             color: Colors.green, // emerald

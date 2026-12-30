@@ -243,12 +243,117 @@ class _ItemSalesPageState extends ConsumerState<ItemSalesPage> {
     );
   }
 
+  Future<void> _pickDates() async {
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+      initialDateRange: DateTimeRange(
+        start: _startDate,
+        end: _endDate,
+      ),
+    );
+    if (picked != null) {
+      setState(() {
+        _startDate = picked.start;
+        _endDate = picked.end;
+      });
+      _fetchData();
+    }
+  }
+
   Widget _buildHeader(Map<String, dynamic>? user) {
+    // Phones: tighter card, smaller icon/title, filters in 2 rows instead of 3.
+    final bool phone = MediaQuery.sizeOf(context).width < 600;
+    final branchDropdown = Container(
+      padding: EdgeInsets.symmetric(horizontal: 16.w),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(16.r),
+        border: Border.all(color: Colors.grey.shade100),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          isExpanded: phone,
+          value: _selectedBranch.isEmpty ? null : _selectedBranch,
+          items: _branches
+              .map(
+                (b) => DropdownMenuItem<String>(
+                  value: b['_id'],
+                  child: Text(
+                    b['name'],
+                    style: TextStyle(
+                      fontSize: 12.sp,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: (v) {
+            if (v != null) {
+              setState(() => _selectedBranch = v);
+              _fetchData();
+            }
+          },
+        ),
+      ),
+    );
+    final dateChip = InkWell(
+      onTap: _pickDates,
+      borderRadius: BorderRadius.circular(16.r),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+        decoration: BoxDecoration(
+          color: Colors.grey.shade50,
+          borderRadius: BorderRadius.circular(16.r),
+          border: Border.all(color: Colors.grey.shade100),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.calendar, size: 14.sp, color: Colors.orange),
+            SizedBox(width: 8.w),
+            Flexible(
+              child: Text(
+                '${_fmtDate(_startDate)} / ${_fmtDate(_endDate)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.sp,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final applyButton = ElevatedButton.icon(
+      onPressed: _pickDates,
+      icon: Icon(LucideIcons.filter, size: 14.sp),
+      label: Text(
+        'APPLY',
+        style: TextStyle(
+          fontSize: 12.sp,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: const Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        padding: EdgeInsets.symmetric(
+            horizontal: phone ? 16.w : 24.w, vertical: phone ? 12.h : 16.h),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16.r),
+        ),
+      ),
+    );
     return Container(
-      padding: EdgeInsets.all(24.r),
+      padding: EdgeInsets.all(phone ? 16.r : 24.r),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(40.r),
+        borderRadius: BorderRadius.circular(phone ? 28.r : 40.r),
         border: Border.all(color: Colors.grey.shade100),
       ),
       child: LayoutBuilder(
@@ -266,10 +371,10 @@ class _ItemSalesPageState extends ConsumerState<ItemSalesPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      padding: EdgeInsets.all(16.r),
+                      padding: EdgeInsets.all(phone ? 10.r : 16.r),
                       decoration: BoxDecoration(
                         color: const Color(0xFF0F172A),
-                        borderRadius: BorderRadius.circular(24.r),
+                        borderRadius: BorderRadius.circular(phone ? 16.r : 24.r),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.1),
@@ -278,9 +383,9 @@ class _ItemSalesPageState extends ConsumerState<ItemSalesPage> {
                         ],
                       ),
                       child: Icon(LucideIcons.package,
-                          color: Colors.orange, size: 24.sp),
+                          color: Colors.orange, size: phone ? 18.sp : 24.sp),
                     ),
-                    SizedBox(width: 20.w),
+                    SizedBox(width: phone ? 12.w : 20.w),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -288,13 +393,13 @@ class _ItemSalesPageState extends ConsumerState<ItemSalesPage> {
                           Text(
                             'SALES TRACKER',
                             style: TextStyle(
-                              fontSize: 24.sp,
+                              fontSize: phone ? 20.sp : 24.sp,
                               fontWeight: FontWeight.w900,
                               color: const Color(0xFF1E293B),
                               letterSpacing: -0.5,
                             ),
                           ),
-                          SizedBox(height: 8.h),
+                          SizedBox(height: phone ? 4.h : 8.h),
                           Wrap(
                             crossAxisAlignment: WrapCrossAlignment.center,
                             spacing: 8.w,
@@ -332,109 +437,35 @@ class _ItemSalesPageState extends ConsumerState<ItemSalesPage> {
                   ],
                 ),
               ),
-              if (isMobile) SizedBox(height: 16.h),
-              Wrap(
-                spacing: 12.w,
-                runSpacing: 12.h,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (user?['role'] == 'owner')
-                    Container(
-                      padding: EdgeInsets.symmetric(horizontal: 16.w),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade50,
-                        borderRadius: BorderRadius.circular(16.r),
-                        border: Border.all(color: Colors.grey.shade100),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _selectedBranch.isEmpty ? null : _selectedBranch,
-                          items: _branches
-                              .map(
-                                (b) => DropdownMenuItem<String>(
-                                  value: b['_id'],
-                                  child: Text(
-                                    b['name'],
-                                    style: TextStyle(
-                                      fontSize: 12.sp,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedBranch = v);
-                              _fetchData();
-                            }
-                          },
-                        ),
-                      ),
-                    ),
-                  Container(
-                    padding: EdgeInsets.symmetric(
-                        horizontal: 16.w, vertical: 12.h),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade50,
-                      borderRadius: BorderRadius.circular(16.r),
-                      border: Border.all(color: Colors.grey.shade100),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+              if (isMobile) SizedBox(height: phone ? 12.h : 16.h),
+              if (phone)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (user?['role'] == 'owner') ...[
+                      branchDropdown,
+                      SizedBox(height: 10.h),
+                    ],
+                    Row(
                       children: [
-                        Icon(LucideIcons.calendar,
-                            size: 14.sp, color: Colors.orange),
+                        Expanded(child: dateChip),
                         SizedBox(width: 8.w),
-                        Text(
-                          '${_fmtDate(_startDate)} / ${_fmtDate(_endDate)}',
-                          style: TextStyle(
-                            fontSize: 11.sp,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
+                        applyButton,
                       ],
                     ),
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: () async {
-                      final picked = await showDateRangePicker(
-                        context: context,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime.now(),
-                        initialDateRange: DateTimeRange(
-                          start: _startDate,
-                          end: _endDate,
-                        ),
-                      );
-                      if (picked != null) {
-                        setState(() {
-                          _startDate = picked.start;
-                          _endDate = picked.end;
-                        });
-                        _fetchData();
-                      }
-                    },
-                    icon: Icon(LucideIcons.filter, size: 14.sp),
-                    label: Text(
-                      'APPLY',
-                      style: TextStyle(
-                        fontSize: 12.sp,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0F172A),
-                      foregroundColor: Colors.white,
-                      padding: EdgeInsets.symmetric(
-                          horizontal: 24.w, vertical: 16.h),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16.r),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                  ],
+                )
+              else
+                Wrap(
+                  spacing: 12.w,
+                  runSpacing: 12.h,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (user?['role'] == 'owner') branchDropdown,
+                    dateChip,
+                    applyButton,
+                  ],
+                ),
             ],
           );
         },
@@ -553,12 +584,14 @@ class _ItemSalesPageState extends ConsumerState<ItemSalesPage> {
             ? (constraints.maxWidth - 12.w) / 2
             : (constraints.maxWidth - 16.w) / 2;
 
+        // The gap must match the one subtracted in cardWidth, or the two
+        // cards never fit side by side on phones (each took its own row).
         return Wrap(
-          spacing: 16.w,
-          runSpacing: 16.h,
+          spacing: isMobile ? 12.w : 16.w,
+          runSpacing: isMobile ? 12.h : 16.h,
           children: [
             SizedBox(
-              width: cardWidth,
+              width: cardWidth - 0.5,
               child: _buildSummaryCard(
                 title: _activeTab == 'items'
                     ? 'Total Items Sold'
@@ -569,7 +602,7 @@ class _ItemSalesPageState extends ConsumerState<ItemSalesPage> {
               ),
             ),
             SizedBox(
-              width: cardWidth,
+              width: cardWidth - 0.5,
               child: _buildSummaryCard(
                 title: _activeTab == 'items'
                     ? 'Item Revenue'
@@ -622,20 +655,24 @@ class _ItemSalesPageState extends ConsumerState<ItemSalesPage> {
                     color: const Color(0xFF94A3B8),
                     letterSpacing: 1.2,
                   ),
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
                 SizedBox(height: 8.h),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 22.sp,
-                    fontWeight: FontWeight.w900,
-                    color: valueColor,
-                    letterSpacing: -0.5,
+                // shrink long amounts (₹1,15,763) instead of cutting them off
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 22.sp,
+                      fontWeight: FontWeight.w900,
+                      color: valueColor,
+                      letterSpacing: -0.5,
+                    ),
+                    maxLines: 1,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
