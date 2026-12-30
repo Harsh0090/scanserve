@@ -6221,12 +6221,13 @@ class _SplitPaymentModalWidgetState extends State<SplitPaymentModalWidget> {
         color: Colors.transparent,
         child: Container(
           width: 400.w,
-          padding: EdgeInsets.all(32.r),
+          // phones: a bit less padding; scrolls when the keyboard leaves little room
+          padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 24.r : 32.r),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(48.r),
           ),
-          child: Column(
+          child: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
@@ -6520,7 +6521,7 @@ class _SplitPaymentModalWidgetState extends State<SplitPaymentModalWidget> {
                 ],
               ),
             ],
-          ),
+          )),
         ),
       ),
     );
